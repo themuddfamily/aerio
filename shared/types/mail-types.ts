@@ -40,6 +40,14 @@ export interface MailCredentialStatus {
   source?: 'built-in' | 'user'
 }
 
+/** Result of resetting a credential vault that could not be read. */
+export interface CredentialVaultResetResult {
+  /** False when the user cancelled, or the vault turned out to be readable. */
+  reset: boolean
+  /** Where the unreadable file was kept; absent when there was no file left to keep. */
+  preservedPath?: string
+}
+
 export interface MailAccountSummary {
   id: string
   provider: MailProviderId
@@ -804,6 +812,10 @@ export interface MailDesktopApi {
     import(): Promise<MailCredentialStatus>
     microsoftStatus(): Promise<MailCredentialStatus>
     configureMicrosoft(clientId: string): Promise<MailCredentialStatus>
+    /** Whether the saved sign-ins and passwords could not be read at startup. Unavailable while Aerio is locked. */
+    vaultStatus?(): Promise<{ unreadable: boolean }>
+    /** Asks for confirmation in a native dialog, then starts an empty credential store and keeps the unreadable file. */
+    resetVault?(): Promise<CredentialVaultResetResult>
   }
   presets(): Promise<MailProviderPreset[]>
   accounts: {

@@ -180,8 +180,55 @@ describe('preload bridge', () => {
     expect(mocks.ipcRenderer.removeListener).toHaveBeenCalledWith('app:update:status-changed', expect.any(Function))
     expect(mocks.ipcRenderer.removeListener).toHaveBeenCalledWith('app-lock:status-changed', expect.any(Function))
     expect(mocks.ipcRenderer.removeListener).toHaveBeenCalledWith('window:maximized-state', expect.any(Function))
-    expect(mocks.ipcRenderer.removeListener).toHaveBeenCalledWith('command:compose', expect.any(Function))
     expect(mocks.ipcRenderer.removeListener).toHaveBeenCalledWith('mail:event', expect.any(Function))
+    // Compose commands go through one permanent listener (see the next test), so unsubscribing detaches the callback.
+    expect(mocks.listeners.get('command:compose')).toHaveLength(1)
+    const next = vi.fn()
+    const stopNext = api().onComposeCommand(next)
+    mocks.listeners.get('command:compose')?.[0]({})
+    expect(next).toHaveBeenCalledOnce()
+    expect(compose).toHaveBeenCalledOnce()
+    stopNext()
+  })
+
+  it('keeps a compose command that arrives before the renderer subscribes and delivers it exactly once', async () => {
+    const send = () => mocks.listeners.get('command:compose')?.[0]({})
+    // The lazily loaded renderer root has not subscribed yet when main sends the command on did-finish-load.
+    send()
+    send()
+    // React StrictMode subscribes, unsubscribes, and subscribes again in the same tick.
+    const discarded = vi.fn()
+    api().onComposeCommand(discarded)()
+    const compose = vi.fn()
+    const stop = api().onComposeCommand(compose)
+    expect(compose).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(discarded).not.toHaveBeenCalled()
+    expect(compose).toHaveBeenCalledOnce()
+    // Nothing is replayed to a later subscriber, and live commands are delivered immediately.
+    const second = vi.fn()
+    const stopSecond = api().onComposeCommand(second)
+    await Promise.resolve()
+    expect(second).not.toHaveBeenCalled()
+    send()
+    expect(compose).toHaveBeenCalledTimes(2)
+    expect(second).toHaveBeenCalledOnce()
+    // With every subscriber gone the next command waits again.
+    stop(); stopSecond()
+    send()
+    const late = vi.fn()
+    const stopLate = api().onComposeCommand(late)
+    await Promise.resolve()
+    expect(late).toHaveBeenCalledOnce()
+    expect(compose).toHaveBeenCalledTimes(2)
+    stopLate()
+  })
+
+  it('exposes the credential-vault status and reset channels', async () => {
+    await api().mail.credentials.vaultStatus()
+    await api().mail.credentials.resetVault()
+    expect(mocks.ipcRenderer.invoke).toHaveBeenCalledWith('mail:credentials:vault-status')
+    expect(mocks.ipcRenderer.invoke).toHaveBeenCalledWith('mail:credentials:vault-reset')
   })
 
   it('exposes every mail credential, account, message, draft, rule, sync, attachment, and diagnostic operation', async () => {

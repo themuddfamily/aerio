@@ -18,89 +18,43 @@ import { MailUnifiedViewsStore, registerMailUnifiedViews } from './mail/unified-
 import { registerMessageToolbar } from './app/message-toolbar'
 import { MailNotificationService } from './mail/mail-notifications'
 import { normalizeMailNotifications } from '@shared/mail/mail-notifications'
-import { fetchWithNetworkProxy, initializeNetworkProxy } from './network-proxy/network-proxy'
+import { initializeNetworkProxy } from './network-proxy/network-proxy'
 import type { ProxyRuntimeConfig } from './network-proxy/network-proxy-store'
 import { normalizeMessageToolbar } from '@shared/mail/message-toolbar'
 import { CalendarWeatherService, registerCalendarWeather } from './productivity/calendar/calendar-weather'
 import { startEventReminders } from './productivity/calendar/event-reminders'
-import { validEventReminders } from '@shared/calendar/event-reminders'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, shell, Tray } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
-import { arch, homedir, platform, release, tmpdir } from 'node:os'
-import { basename, extname, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { createDefaultPreferences } from '@shared/settings/preferences'
-import { setLinuxLoginItem } from './platform/linux-login'
-import { linuxTrayHostAvailable } from './platform/tray-availability'
-import { applicationMenuTemplate, registerMacLoginItem } from './platform/mac-integration'
-import type { AppPreferences, Attachment, CalendarEvent, Contact, MessageWindowRequest, RecurrenceEditScope, Settings } from '@shared/types/types'
-import type {
-  ApplyMailActionInput,
-  MailAccountSummary,
-  MailDraftInput,
-  MailDraftRecord,
-  MailDraftAttachmentFile,
-  MailDraftResult,
-  MailLabel,
-  MailRule,
-  MailRuleInput,
-  MailRuleRunResult,
-  MailSavedSearch,
-  MailSavedSearchInput,
-  MailQuickAction,
-  MailQuickActionRunResult,
-  MailSnooze,
-  MailReplyWatch,
-  MailReplyWatchInput,
-  MailMessageSource,
-  MailReceiptInfo,
-  MailThreadDetail,
-  ImapAccountInput,
-  ImapServerSettings,
-  ImapServerSettingsUpdate,
-  MailPage,
-  MailAttachmentPage,
-  MailContactHistoryPage,
-  MailFolderUnreadCounts,
-  MailAccountUnreadCounts,
-  MailAccountSettingsInput,
-  MailDiagnosticHealth,
-  MailQuery,
-  MailRecipientSuggestion,
-  MailStorageStats,
-  PendingOperation,
-  SyncProgress
-} from '@shared/types/mail-types'
-import type { CreateMailFolderInput, DeleteMailFolderInput, MailFolderDeletePreview, MailFolderMutationResult, UpdateMailFolderInput } from '@shared/types/mail-types'
+import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, safeStorage, shell } from 'electron'
+import { platform, release, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { applicationMenuTemplate } from './platform/mac-integration'
+import type { AppPreferences, Settings } from '@shared/types/types'
+import type { MailAccountSummary, MailDraftResult, MailLabel } from '@shared/types/mail-types'
 import { OAuthVault } from './mail/providers/oauth-vault'
-import { normalizeReadReceiptPolicy, normalizeSendOptions } from '@shared/mail/mail-send-options'
 import { DEFAULT_GOOGLE_CLIENT_ID, DEFAULT_MICROSOFT_CLIENT_ID, parseOAuthEnvironment } from './mail/providers/oauth-config'
-import { ImapSmtpClient } from './mail/providers/imap-client'
-import { PROVIDER_PRESETS, validateImapAccount } from './mail/providers/provider-presets'
-import { MailWorkerClient } from './mail/worker/worker-client'
-import { validateCreateFolder, validateDeleteFolder, validateFolderReference, validateUpdateFolder } from './mail/folders/folder-validation'
-import { registerMailRuleHandlers } from './mail/rules/server-rule-ipc'
-import { registerMailFolderPreferenceHandlers } from './mail/folders/folder-preference-ipc'
-import { normalizeAttachmentQuery } from './mail/attachments/attachment-index'
-import { normalizeContactHistoryQuery } from './mail/contact-history'
+import { MailWorkerClient, type MailWorkerLifecycleEvent } from './mail/worker/worker-client'
 import { registerContactMerge } from './productivity/contacts/contact-merge-ipc'
 import { DuplicateCleanupService } from './productivity/duplicate-cleanup'
 import { DuplicateCleanupStore } from './productivity/duplicate-cleanup-store'
 import { registerDuplicateCleanup } from './productivity/duplicate-cleanup-ipc'
 import { DiagnosticLogger, type DiagnosticRecord } from './app/diagnostics'
-import { preferencesFromUnknown, readLegacyPreferences } from './app/preferences-validation'
-import { cleanupRemovedNoteAttachments, createLocalDataBackup, isManagedNoteAttachmentPath, localDataBackupFromUnknown, materializeLocalDataBackup, NOTE_ATTACHMENT_MAX_BYTES, noteAttachmentsDirectory, validLocalModules } from './app/local-data-backup'
 import { UpdateManager } from './app/update-manager'
+import { createQuitCoordinator } from './app/quit-coordinator'
+import { createAppLock, registerAppLockIpc } from './app/app-lock'
+import { createWindowManager, registerWindowIpc } from './app/windows'
+import { createPreferencesStore } from './app/preferences-store'
+import { registerFileAndNotificationIpc, registerUpdateIpc } from './app/app-ipc'
+import { broadcast, showMessageBox, showOpenDialog, showSaveDialog } from './app/main-helpers'
+import { clearTemporaryFiles } from './app/attachment-safety'
+import { frameShowsTarget, frameUrlStartsWith, installIpcGuard } from './app/ipc-guard'
 import { ProductivityStore } from './productivity/store'
+import { createProductivityService } from './productivity/productivity-service'
+import { registerProductivityIpc } from './productivity/productivity-ipc'
+import { validContact } from './productivity/productivity-validation'
+import { registerTaskIpc } from './productivity/tasks/task-ipc'
 import { TaskStore } from './productivity/tasks/task-store'
 import { TaskService } from './productivity/tasks/task-service'
 import { GoogleTasksConnector } from './productivity/tasks/google-tasks-connector'
 import { MicrosoftTasksConnector } from './productivity/tasks/microsoft-tasks-connector'
-import type { ProviderTaskInput, TaskFieldPatch, TaskLocalMetadata, TaskResolution } from '@shared/types/task-provider-types'
-import { parseTaskBackup } from './productivity/tasks/task-backup'
 import { registerTaskExtras } from './productivity/tasks/task-extras-ipc'
 import { CalDavTasksConnector, davTaskAccounts } from './productivity/dav/caldav-tasks'
 import { registerTaskIcs } from './productivity/tasks/task-ics-ipc'
@@ -109,7 +63,10 @@ import { registerMessageTools } from './mail/messages/message-tools'
 import { AiAssistantStore, registerAiAssistant } from './mail/ai/ai-assistant'
 import { MailTemplateStore } from './mail/compose/template-store'
 import { registerMailTemplates } from './mail/compose/template-tools'
-import { registerMailIdentities, validateDraftSender } from './mail/compose/identity-ipc'
+import { registerMailIdentities } from './mail/compose/identity-ipc'
+import { createDraftValidator } from './mail/compose/draft-validation'
+import { accountColor, registerMailAccountIpc } from './mail/mail-account-ipc'
+import { registerMailIpc } from './mail/mail-ipc'
 import { registerPop3Ipc } from './mail/pop3/pop3-ipc'
 import { registerMailMerge } from './mail/compose/mail-merge-ipc'
 import { AutomaticRepliesService, registerAutomaticReplies } from './mail/rules/automatic-replies'
@@ -118,8 +75,6 @@ import { CloudAttachmentService, CloudAttachmentStateStore, registerCloudAttachm
 import { LinkedCloudStorageService, registerCloudStorage } from './mail/cloud/cloud-linked-storage'
 import { CloudStorageAccountStore } from './mail/cloud/cloud-storage-accounts'
 import { assertSecureCredentialStorage } from './mail/store/secure-storage'
-import { GoogleProductivityConnector } from './productivity/google-connector'
-import { MicrosoftProductivityConnector, type MicrosoftSharedCalendarOptions } from './productivity/microsoft-connector'
 import { InterchangeStore } from './productivity/interchange-store'
 import { registerCalendarContactInterchange } from './productivity/interchange-ipc'
 import { InvitationStore } from './productivity/calendar/invitation-store'
@@ -136,36 +91,22 @@ import { DirectoryStore } from './directory/directory-store'
 import { DirectoryService } from './directory/directory-service'
 import { registerDirectory } from './directory/directory-ipc'
 import { setupServerNotes } from './productivity/notes/server-notes-setup'
-import { carryPendingConferences } from './productivity/meetings/online-meetings'
-import { validEventConference } from '@shared/calendar/online-meetings'
 import { registerMailImport } from './mail/import/mail-import-ipc'
 import { registerOfflineSync } from './mail/offline/offline-sync-ipc'
 import { registerMailArchiving } from './mail/archive/mail-archive-ipc'
-import { normalizeRichNotes, noteImageAttachment, noteImageDataUrl, parseNoteImageUpload } from './productivity/notes/note-rich-body'
 import { registerMailInboxCategories } from './mail/categories/inbox-categories-ipc'
 import { registerMailboxOwnerIpc } from './mail/mailbox-owners/mailbox-owner-ipc'
-import { validContactInterchangeFields, validEventInterchangeFields } from '@shared/util/interchange-validation'
-import { contactEditConflict } from '@shared/contacts/contact-fields'
-import type { LocalModuleSnapshot, ProductivitySnapshot } from '@shared/types/productivity-types'
 import type { InvitationMessageSource } from '@shared/types/invitation-types'
 import type { MailSenderIdentity } from '@shared/types/mail-identity-types'
-import { senderDomainFromEmail } from '@shared/mail/sender-avatar'
-import { isCompleteMailAddress } from '@shared/mail/mail-address'
-import { validateMailSavedSearch } from '@shared/mail/mail-saved-search'
-import { validateMailQuickAction, validateMailQuickActionTargets } from '@shared/mail/mail-quick-actions'
-import { inlineImageBytes } from '@shared/mail/mail-rich-text'
 import { mailPollingIntervalForWindow } from './mail/providers/polling-policy'
-import { faviconDomainCandidates } from './mail/messages/favicon-domains'
-import { fetchRemoteImage } from './mail/messages/remote-image-fetch'
+import { registerRemoteImageProtocol } from './mail/messages/image-protocol'
 import { applyPendingProfileRestore, finalizeProfileRestore } from './profile-backup/profile-backup'
 import { PROFILE_BACKUP_LAYOUT } from './profile-backup/profile-backup-layout'
 import { registerProfileBackup } from './profile-backup/profile-backup-tools'
 import { OpenPgpKeyring } from './mail/openpgp/openpgp-keyring'
 import { assertOpenPgpSendable, registerOpenPgp } from './mail/openpgp/openpgp-ipc'
-import { normalizeOpenPgpOptions } from './mail/openpgp/openpgp-draft-store'
 import { SmimeStore } from './mail/smime/smime-store'
 import { assertSmimeSendable, protectOutgoingMessage, registerSmime } from './mail/smime/smime-ipc'
-import { assertSingleProtection, normalizeSmimeOptions } from './mail/smime/smime-draft-store'
 import { initializeChat, type ChatRuntime } from './chat/chat-main'
 import { registerChatIpc } from './chat/chat-ipc'
 import { CHAT_SERVICE_SCHEME } from './chat/service-host'
@@ -223,16 +164,18 @@ protocol.registerSchemesAsPrivileged([
   { scheme: CHAT_SERVICE_SCHEME, privileges: { secure: true, standard: true, supportFetchAPI: true, bypassCSP: false } }
 ])
 
-let mainWindow: BrowserWindow | null = null
-let initialWindow = true
-const messageWindows = new Map<string, BrowserWindow>()
-let tray: Tray | null = null
-let trayMonitor: NodeJS.Timeout | undefined
-let closeGeneration = 0
-let database: DatabaseSync | null = null
-let applicationLocked = false
-let failedUnlockAttempts = 0
-let unlockBlockedUntil = 0
+const preferencesStore = createPreferencesStore()
+const { loadPreferences, savePreferences } = preferencesStore
+const windows = createWindowManager({
+  moduleDirectory: import.meta.dirname,
+  hideTestWindows,
+  appLockStatus: () => appLock.status(),
+  lockApplication: () => appLock.lock(),
+  loadPreferences: () => loadPreferences(),
+  updateMailPolling: (immediate) => updateMailPolling(immediate),
+  diagnostic: (record) => diagnostic(record)
+})
+const { messageWindows, iconPath, validMessageWindowRequest, createMessageWindow, createWindow, openMainWindow, stopTrayMonitor, createTray } = windows
 let oauthVault: OAuthVault | null = null
 let mailWorker: MailWorkerClient | null = null
 let networkProxyRuntime: ProxyRuntimeConfig | undefined
@@ -240,8 +183,6 @@ let openPgpKeyring: OpenPgpKeyring | null = null
 let smimeStore: SmimeStore | null = null
 const accountProviders = new Map<string, MailAccountSummary['provider']>()
 const approvedAttachmentPaths = new Set<string>()
-let quitting = false
-let lastBoundsWrite: NodeJS.Timeout | undefined
 let diagnostics: DiagnosticLogger | null = null
 let updates: UpdateManager | null = null
 let productivityStore: ProductivityStore | null = null
@@ -279,9 +220,97 @@ let spotlightRuntime: SpotlightRuntime | null = null
 let pendingSpotlightId: string | undefined
 let settingsSync: SettingsSyncService | undefined
 let readyToOpenWindows = false
-const senderFaviconCache = new Map<string, { image: Buffer | null; expiresAt: number }>()
-const senderFaviconCandidateRequests = new Map<string, Promise<Buffer | null>>()
-const senderFaviconResolutionRequests = new Map<string, Promise<Buffer | null>>()
+// The lock screen needs its own status and unlock, the title-bar controls, and nothing that returns workspace
+// data. The two saves flush edits made just before locking and return no data; `mail:network` only reports
+// connectivity; turning the lock off still demands the passphrase.
+const IPC_ALLOWED_WHILE_LOCKED = new Set([
+  'app-lock:status', 'app-lock:unlock', 'app-lock:lock', 'app-lock:disable',
+  'window:minimize', 'window:maximize', 'window:close', 'window:is-maximized',
+  'preferences:save', 'productivity:local-save', 'mail:network'
+])
+const appLock = createAppLock({
+  database: () => preferencesStore.database,
+  locking: () => {
+    openPgpKeyring?.lock()
+    smimeStore?.lock()
+    for (const window of messageWindows.values()) window.close()
+  },
+  published: (status) => {
+    if (status.locked) mailNotificationService?.clear()
+    aiAssistantRuntime?.lockChanged()
+    broadcast('app-lock:status-changed', status)
+    // Locking clears Chat's decrypted renderer state and transient verification emoji; unlocking opens a pending notification route.
+    providerChatRuntime?.broadcast()
+    chatRuntime?.lockChanged(status.locked)
+    mcpAutomation?.lockChanged()
+    spotlightRuntime?.lockChanged()
+    // A window that started locked could not read its account snapshot; send it once unlocked.
+    if (!status.locked) { try { davIpc?.broadcast() } catch { /* The renderer asks again when Calendar or Contacts sync. */ } }
+  }
+})
+const appLockStatus = () => appLock.status()
+const lockApplication = () => appLock.lock()
+const mailAttachmentTempDirectory = () => join(tmpdir(), 'aerio-attachments')
+const taskAttachmentTempDirectory = () => join(app.getPath('temp'), 'aerio-task-attachments')
+const validateDraft = createDraftValidator(approvedAttachmentPaths)
+// What the extracted modules need from the composition root. The services above are created during startup
+// and released at quit, so they are read through getters: a module always sees the current instance.
+const context = {
+  appLock,
+  accountProviders,
+  approvedAttachmentPaths,
+  hideTestWindows,
+  iconPath,
+  get mainWindow() { return windows.mainWindow },
+  get updates() { return updates },
+  get diagnostics() { return diagnostics },
+  get messageLocalStore() { return messageLocalStore },
+  get directoryService() { return directoryService },
+  get invitationStore() { return invitationStore },
+  get chatRuntime() { return chatRuntime },
+  get taskNetworkOnline() { return taskNetworkOnline },
+  set taskNetworkOnline(online: boolean) { taskNetworkOnline = online },
+  get davService() { return davService },
+  get davIpc() { return davIpc },
+  get exchangeService() { return exchangeService },
+  get exchangeIpc() { return exchangeIpc },
+  get taskService() { return taskService },
+  get taskExtras() { return taskExtras },
+  get serverNotes() { return serverNotes },
+  get mailTemplateStore() { return mailTemplateStore },
+  get productivity() { return productivity },
+  requireProductivityStore,
+  requireVault,
+  requireMailWorker,
+  requireMeetingHosts,
+  requireDavService,
+  requireExchangeService,
+  requireOpenPgp,
+  requireSmime,
+  loadPreferences,
+  validateDraft,
+  mailAttachmentTempDirectory,
+  broadcastProductivity,
+  diagnostic
+}
+const productivity = createProductivityService(context)
+const { syncProductivity, createProductivityEvent, deleteProductivityEvent, googleCalendarConnector, microsoftCalendarConnector, writableContactsConnector } = productivity
+const CHAT_SERVICE_CHANNEL = 'chat-service:'
+const MAIL_WORKER_QUIT_TIMEOUT_MS = 15_000
+// Installed before any handler is registered, here or in another module, so each one is guarded.
+installIpcGuard(ipcMain, {
+  trusted: (event, channel) => {
+    // The hidden chat service pages may only answer on their own channels; nothing else may use those.
+    if (channel.startsWith(CHAT_SERVICE_CHANNEL)) {
+      const id = (event.sender as { id?: unknown } | undefined)?.id
+      return typeof id === 'number' && Boolean(chatRuntime?.isServiceSender(id)) && frameUrlStartsWith(event, `${CHAT_SERVICE_SCHEME}://app/`)
+    }
+    return typeof event.sender === 'object' && event.sender !== null && frameShowsTarget(event, windows.trustedTarget(event.sender))
+  },
+  locked: () => appLock.locked,
+  allowedWhileLocked: (channel) => IPC_ALLOWED_WHILE_LOCKED.has(channel) || channel.startsWith(CHAT_SERVICE_CHANNEL),
+  rejected: (channel, reason) => { if (reason === 'sender') diagnostic({ level: 'warn', component: 'app', event: 'ipc-sender-rejected', details: { channel } }) }
+})
 if (process.platform === 'darwin' && hasSingleInstanceLock) {
   const openIndexed = (id: string) => {
     if (spotlightRuntime && readyToOpenWindows) void spotlightRuntime.open(id).catch(() => {})
@@ -301,28 +330,8 @@ function diagnostic(record: Omit<DiagnosticRecord, 'timestamp'>) {
 }
 
 async function initializePreferencesDatabase() {
-  const userData = app.getPath('userData')
-  const databasePath = join(userData, 'aerio-state.sqlite')
-  database = new DatabaseSync(databasePath)
-  database.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA synchronous=NORMAL;
-    CREATE TABLE IF NOT EXISTS app_preferences (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      schema_version INTEGER NOT NULL,
-      payload TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS app_lock (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      salt TEXT NOT NULL,
-      verifier TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )
-  `)
-  const result = database.prepare('SELECT payload FROM app_preferences WHERE id = 1').get()
-  if (!result) savePreferences(readLegacyPreferences(userData) ?? createDefaultPreferences())
-  applicationLocked = Boolean(loadAppLockRecord())
+  preferencesStore.open(app.getPath('userData'))
+  appLock.initialize()
 }
 
 function requireMailWorker() {
@@ -345,56 +354,6 @@ function requireVault() {
   return oauthVault
 }
 
-function safeFilename(value: string) {
-  const cleaned = value.replaceAll(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 180)
-  return cleaned || 'attachment'
-}
-
-function validateDraft(input: MailDraftInput, forSend = false) {
-  if (!input || typeof input !== 'object' || typeof input.accountId !== 'string' || !input.accountId || input.accountId.length > 200) throw new Error('Choose a valid sending account')
-  if (!Array.isArray(input.to) || !Array.isArray(input.cc) || !Array.isArray(input.bcc) || !Array.isArray(input.attachmentPaths)) throw new Error('The draft is invalid')
-  if (input.id !== undefined && (typeof input.id !== 'string' || !input.id || input.id.length > 200)) throw new Error('The draft id is invalid')
-  if (input.expectedUpdatedAt !== undefined && (typeof input.expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(input.expectedUpdatedAt)))) throw new Error('The draft revision is invalid')
-  if (input.expectedRemoteRevision !== undefined && (typeof input.expectedRemoteRevision !== 'string' || !input.expectedRemoteRevision || input.expectedRemoteRevision.length > 1_000)) throw new Error('The provider draft revision is invalid')
-  const addresses = [...input.to, ...input.cc, ...input.bcc]
-  if (addresses.length > 500) throw new Error('A message cannot contain more than 500 recipients')
-  if (forSend && !addresses.length) throw new Error('Add at least one recipient')
-  if (addresses.some((address) => typeof address !== 'string' || address.length > 500)) throw new Error('A recipient entry is too long')
-  if (forSend && addresses.some((address) => !isCompleteMailAddress(address))) throw new Error('Finish or correct the recipient email addresses')
-  if (typeof input.subject !== 'string' || input.subject.length > 998) throw new Error('The subject is too long')
-  if (typeof input.text !== 'string' || (input.html !== undefined && typeof input.html !== 'string') || input.text.length > 20_000_000 || (input.html?.length ?? 0) > 20_000_000) throw new Error('The message body is too large')
-  if (input.attachmentPaths.length > 50) throw new Error('A message cannot contain more than 50 attachments')
-  validateDraftSender(input, forSend)
-  input.sendOptions = normalizeSendOptions(input.sendOptions)
-  input.openPgp = normalizeOpenPgpOptions(input.openPgp)
-  input.smime = normalizeSmimeOptions(input.smime)
-  assertSingleProtection(input)
-  if (input.attachmentPaths.some((path) => typeof path !== 'string' || !approvedAttachmentPaths.has(path))) {
-    throw new Error('A draft referenced a file that was not selected through Aerio')
-  }
-  // Embedded images become MIME parts too, so they share the attachment budget.
-  let attachmentBytes = inlineImageBytes(input.html)
-  for (const path of input.attachmentPaths) {
-    try {
-      const details = statSync(path)
-      if (!details.isFile()) throw new Error('not a file')
-      attachmentBytes += details.size
-    } catch {
-      throw new Error(`An attachment is no longer available: ${basename(path)}`)
-    }
-  }
-  if (attachmentBytes > 20 * 1024 * 1024) throw new Error('Attachments and inline images exceed Aerio’s 20 MB sending limit')
-  return input
-}
-
-function validateFutureDate(value: unknown, label: string) {
-  if (typeof value !== 'string' || !value || value.length > 100) throw new Error(`Choose a valid ${label.toLowerCase()}`)
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp) || timestamp <= Date.now()) throw new Error(`${label} must be in the future`)
-  if (timestamp > Date.now() + 366 * 24 * 60 * 60 * 1_000) throw new Error(`${label} cannot be more than one year away`)
-  return new Date(timestamp).toISOString()
-}
-
 function requireProductivityStore() {
   if (!productivityStore) throw new Error('Calendar and contacts storage is not ready')
   return productivityStore
@@ -413,432 +372,12 @@ function requireDavService() {
 function broadcastProductivity() {
   if (!productivityStore) return
   const snapshot = productivityStore.snapshot()
-  for (const window of BrowserWindow.getAllWindows()) window.webContents.send('productivity:changed', { snapshot })
+  broadcast('productivity:changed', { snapshot })
 }
 
 function requireExchangeService() {
   if (!exchangeService) throw new Error('Exchange accounts are not ready')
   return exchangeService
-}
-
-// Calendars of attached Microsoft 365 shared mailboxes (E40) are listed by the mail worker's mailbox owners.
-function microsoftSharedCalendars(accountId: string): MicrosoftSharedCalendarOptions {
-  return {
-    calendars: async () => requireMailWorker().request<import('./mail/mailbox-owners/mailbox-owner-worker').OwnerGraphCalendar[]>({ type: 'owners:graph-calendars', payload: { accountId } }),
-    denied: async (refusal) => { await requireMailWorker().request({ type: 'owners:calendar-denied', payload: { accountId, ...refusal } }) }
-  }
-}
-
-async function syncProductivity(accountId: string): Promise<ProductivitySnapshot> {
-  if (davService?.hasAccount(accountId)) {
-    try { await davService.sync(accountId) } finally { davIpc?.broadcast() }
-    return requireProductivityStore().snapshot()
-  }
-  // An Exchange mail account restored without its calendar cache starts a fresh one.
-  if (exchangeService && accountProviders.get(accountId) === 'exchange' && !exchangeService.hasAccount(accountId)) exchangeService.addAccount(accountId)
-  if (exchangeService?.hasAccount(accountId)) {
-    try { await exchangeService.sync(accountId) } finally { exchangeIpc?.broadcast() }
-    return requireProductivityStore().snapshot()
-  }
-  const provider = accountProviders.get(accountId)
-  if (provider !== 'gmail' && provider !== 'microsoft') throw new Error('This mail connection does not provide Calendar or Contacts APIs')
-  const store = requireProductivityStore()
-  store.setSyncing(accountId)
-  const connector = provider === 'gmail'
-    ? new GoogleProductivityConnector(
-      accountId,
-      () => requireVault().accessToken(accountId),
-      requireVault().hasGoogleCalendarWriteAccess(accountId),
-      requireVault().hasGoogleContactsWriteAccess(accountId)
-    )
-    : new MicrosoftProductivityConnector(
-      accountId,
-      () => requireVault().microsoftAccessToken(accountId),
-      requireVault().hasMicrosoftCalendarWriteAccess(accountId),
-      requireVault().hasMicrosoftContactsWriteAccess(accountId),
-      microsoftSharedCalendars(accountId)
-    )
-  try {
-    const previous = store.accountData(accountId)
-    const data = await connector.sync(previous, store.checkpoints(accountId))
-    data.events = requireMeetingHosts().coordinator.decorate(carryPendingConferences(previous.events, data.events))
-    store.replaceAccount(accountId, provider, data, data.checkpoints)
-    diagnostic({
-      level: 'info', component: 'provider', event: 'productivity-sync-complete', accountId,
-      details: { provider, calendars: data.calendars.length, events: data.events.length, contacts: data.contacts.length }
-    })
-    return store.snapshot()
-  } catch (error) {
-    const message = error instanceof Error ? error.message.slice(0, 500) : 'Calendar and contacts synchronization failed'
-    store.setError(accountId, message)
-    diagnostic({ level: 'error', component: 'provider', event: 'productivity-sync-error', accountId, message, details: { provider } })
-    throw new Error(message)
-  }
-}
-
-function validCalendarEvent(value: unknown): value is CalendarEvent {
-  if (!value || typeof value !== 'object') return false
-  const event = value as Partial<CalendarEvent>
-  const validText = (text: unknown, max = 20_000) => typeof text === 'string' && text.length <= max
-  if (!validText(event.id, 500) || !event.id || !validText(event.calendarId, 500) || !event.calendarId || !validText(event.title, 500) || !event.title?.trim()) return false
-  if (!validText(event.start, 100) || !validText(event.end, 100)) return false
-  const start = Date.parse(event.start ?? '')
-  const end = Date.parse(event.end ?? '')
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false
-  if (event.location !== undefined && !validText(event.location, 2_000)) return false
-  if (event.description !== undefined && !validText(event.description, 100_000)) return false
-  if (!validText(event.color, 100) || !Array.isArray(event.attendees) || event.attendees.length > 1_000 || !event.attendees.every((item) => validText(item, 500))) return false
-  if (!validEventReminders(event.reminders)) return false
-  if (!Number.isInteger(event.reminderMinutes) || Number(event.reminderMinutes) < 0 || Number(event.reminderMinutes) > 40_320) return false
-  if (!(event.recurrence === undefined || event.recurrence === 'none' || event.recurrence === 'daily' || event.recurrence === 'weekly' || event.recurrence === 'monthly')) return false
-  return validEventInterchangeFields(event) && validEventConference(event.conference)
-}
-
-function validContact(value: unknown): value is Contact {
-  if (!value || typeof value !== 'object') return false
-  const contact = value as Partial<Contact>
-  const validText = (input: unknown, max: number, required = false) => typeof input === 'string' && input.length <= max && (!required || Boolean(input.trim()))
-  return validText(contact.id, 500, true) && validText(contact.name, 10_000, true) && validText(contact.email, 10_000) &&
-    validText(contact.group, 300, true) && validText(contact.color, 100, true) && typeof contact.favorite === 'boolean' &&
-    [contact.phone, contact.company, contact.title, contact.notes].every((field) => field === undefined || validText(field, 100_000)) &&
-    validContactInterchangeFields(contact)
-}
-
-function googleCalendarConnector(accountId: string) {
-  return new GoogleProductivityConnector(
-    accountId,
-    () => requireVault().accessToken(accountId),
-    requireVault().hasGoogleCalendarWriteAccess(accountId)
-  )
-}
-
-function microsoftCalendarConnector(accountId: string) {
-  return new MicrosoftProductivityConnector(
-    accountId,
-    () => requireVault().microsoftAccessToken(accountId),
-    requireVault().hasMicrosoftCalendarWriteAccess(accountId),
-    false,
-    microsoftSharedCalendars(accountId)
-  )
-}
-
-function googleContactsConnector(accountId: string) {
-  return new GoogleProductivityConnector(
-    accountId,
-    () => requireVault().accessToken(accountId),
-    requireVault().hasGoogleCalendarWriteAccess(accountId),
-    requireVault().hasGoogleContactsWriteAccess(accountId)
-  )
-}
-
-function microsoftContactsConnector(accountId: string) {
-  return new MicrosoftProductivityConnector(
-    accountId,
-    () => requireVault().microsoftAccessToken(accountId),
-    requireVault().hasMicrosoftCalendarWriteAccess(accountId),
-    requireVault().hasMicrosoftContactsWriteAccess(accountId)
-  )
-}
-
-// A shared mailbox's calendar (E40) is read-only because of its permission or removed access, not a missing consent.
-function readOnlyCalendarMessage(calendar: import('@shared/types/productivity-types').SyncedCalendar) {
-  if (calendar.sharedMailbox?.revoked) return `Access to ${calendar.sharedMailbox.displayName} was removed. Its cached calendar is read-only until you remove the mailbox in account settings.`
-  if (calendar.sharedMailbox) return `You have read-only access to ${calendar.name}. Ask the mailbox owner for permission to edit it.`
-  return 'This calendar cannot be edited until its account is reconnected'
-}
-
-function writableCalendarConnector(calendar: import('@shared/types/productivity-types').SyncedCalendar) {
-  return calendar.provider === 'gmail' ? googleCalendarConnector(calendar.accountId) : microsoftCalendarConnector(calendar.accountId)
-}
-
-const validEventScope = (value: unknown): value is RecurrenceEditScope => value === undefined || value === 'occurrence' || value === 'following' || value === 'series'
-
-async function createProductivityEvent(input: CalendarEvent) {
-  const store = requireProductivityStore()
-  const calendar = store.snapshot().calendars.find((item) => item.id === input.calendarId)
-  if (!calendar) throw new Error('That calendar is no longer available')
-  if (calendar.provider === 'dav') {
-    if (!calendar.canWrite) throw new Error('This calendar is read-only')
-    await requireDavService().createEvent(calendar, input)
-    davIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (calendar.provider === 'exchange') {
-    await requireExchangeService().createEvent(calendar, input)
-    exchangeIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
-  // Zoom and Webex meetings are created before the event and written into it (meeting-coordinator.ts).
-  const meetings = requireMeetingHosts().coordinator
-  const prepared = await meetings.prepare(calendar, input)
-  const saved = meetings.finish(prepared, await writableCalendarConnector(calendar).createEvent(calendar, prepared.event))
-  store.upsertEvent(saved)
-  for (const window of BrowserWindow.getAllWindows()) window.webContents.send('productivity:changed', { snapshot: store.snapshot() })
-  diagnostic({ level: 'info', component: 'provider', event: 'calendar-event-created', accountId: calendar.accountId, details: { provider: calendar.provider, calendarId: calendar.id } })
-  // A new series is stored as its master; synchronizing replaces it with the provider's occurrences.
-  if (saved.recurrenceRule && !saved.seriesId) return syncProductivity(calendar.accountId).catch(() => store.snapshot())
-  return store.snapshot()
-}
-
-// Series-wide and "this and following" writes go to the provider's series master, then the calendar is
-// synchronized so every affected occurrence is refreshed.
-async function writeProductivitySeries(eventId: string, scope: 'following' | 'series', input?: CalendarEvent) {
-  const store = requireProductivityStore()
-  const snapshot = store.snapshot()
-  const current = snapshot.events.find((item) => item.id === eventId)
-  if (!current) throw new Error('That event is no longer available')
-  if (current.readOnly) throw new Error(input ? 'This event cannot be edited' : 'This event cannot be deleted')
-  if (!current.seriesId) throw new Error('This event is not part of a repeating series')
-  const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
-  if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
-  if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before editing')
-  if (calendar.provider === 'exchange') {
-    await requireExchangeService().writeSeries(current, scope, input)
-    exchangeIpc?.broadcast()
-    return store.snapshot()
-  }
-  const connector = writableCalendarConnector(calendar)
-  if (input) await connector.updateEventSeries(calendar, current, input, scope)
-  else await connector.deleteEventSeries(calendar, current, scope)
-  diagnostic({ level: 'info', component: 'provider', event: input ? 'calendar-series-updated' : 'calendar-series-deleted', accountId: calendar.accountId, details: { provider: calendar.provider, calendarId: calendar.id, scope } })
-  // A failed refresh is recorded on the account's sync state; the write itself already succeeded.
-  return syncProductivity(calendar.accountId).catch(() => store.snapshot())
-}
-
-async function updateProductivityEvent(input: CalendarEvent, scope?: RecurrenceEditScope) {
-  // Exchange keeps series masters; a generated occurrence is written through its master.
-  const exchangeOccurrence = exchangeService?.occurrenceTarget(input.id)
-  if (exchangeOccurrence) {
-    if (scope === 'series' || scope === 'following') await requireExchangeService().writeSeries({ ...exchangeOccurrence.master, start: exchangeOccurrence.originalStart, end: new Date(Date.parse(exchangeOccurrence.originalStart) + Date.parse(exchangeOccurrence.master.end) - Date.parse(exchangeOccurrence.master.start)).toISOString() }, scope, input)
-    else await requireExchangeService().changeOccurrence(exchangeOccurrence.master, exchangeOccurrence.originalStart, input)
-    exchangeIpc?.broadcast()
-    return requireProductivityStore().snapshot()
-  }
-  if (scope === 'following' || scope === 'series') {
-    if (requireProductivityStore().snapshot().events.find((item) => item.id === input.id)?.seriesId) return writeProductivitySeries(input.id, scope, input)
-  }
-  const store = requireProductivityStore()
-  const snapshot = store.snapshot()
-  const current = snapshot.events.find((item) => item.id === input.id)
-  if (!current) throw new Error('That event is no longer available')
-  if (current.readOnly) throw new Error('This event cannot be edited')
-  if (input.calendarId !== current.calendarId) throw new Error('Moving an existing event to another calendar is not supported yet')
-  const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
-  if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
-  if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before editing')
-  if (calendar.provider === 'dav') {
-    await requireDavService().updateEvent(current, input)
-    davIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (calendar.provider === 'exchange') {
-    await requireExchangeService().updateEvent(current, input)
-    exchangeIpc?.broadcast()
-    return store.snapshot()
-  }
-  // A requested meeting is stored with its request id before the write, so a failed or interrupted save is
-  // retried under the same id (and the editor reopens with it) instead of requesting a second meeting.
-  if (input.conference?.status === 'pending' && input.conference.requestId && !current.conference) store.upsertEvent({ ...current, conference: input.conference })
-  const meetings = requireMeetingHosts().coordinator
-  const prepared = await meetings.prepare(calendar, input, current)
-  const saved = meetings.finish(prepared, await writableCalendarConnector(calendar).updateEvent(calendar, current, prepared.event))
-  store.upsertEvent(saved)
-  diagnostic({ level: 'info', component: 'provider', event: 'calendar-event-updated', accountId: calendar.accountId, details: { provider: calendar.provider, calendarId: calendar.id } })
-  try { await meetings.settle(prepared) } catch (error) { broadcastProductivity(); throw error }
-  return store.snapshot()
-}
-
-async function deleteProductivityEvent(eventId: string, scope?: RecurrenceEditScope) {
-  const exchangeOccurrence = exchangeService?.occurrenceTarget(eventId)
-  if (exchangeOccurrence) {
-    if (scope === 'series' || scope === 'following') await requireExchangeService().writeSeries(exchangeOccurrence.master, scope)
-    else await requireExchangeService().changeOccurrence(exchangeOccurrence.master, exchangeOccurrence.originalStart)
-    exchangeIpc?.broadcast()
-    return requireProductivityStore().snapshot()
-  }
-  if (scope === 'following' || scope === 'series') {
-    if (requireProductivityStore().snapshot().events.find((item) => item.id === eventId)?.seriesId) return writeProductivitySeries(eventId, scope)
-  }
-  const store = requireProductivityStore()
-  const snapshot = store.snapshot()
-  const current = snapshot.events.find((item) => item.id === eventId)
-  if (!current) throw new Error('That event is no longer available')
-  if (current.readOnly) throw new Error('This event cannot be deleted')
-  const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
-  if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
-  if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before deleting')
-  if (calendar.provider === 'dav') {
-    await requireDavService().deleteEvent(current)
-    davIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (calendar.provider === 'exchange') {
-    await requireExchangeService().deleteEvent(current)
-    exchangeIpc?.broadcast()
-    return store.snapshot()
-  }
-  await writableCalendarConnector(calendar).deleteEvent(calendar, current)
-  store.deleteEvent(current.id)
-  diagnostic({ level: 'info', component: 'provider', event: 'calendar-event-deleted', accountId: calendar.accountId, details: { provider: calendar.provider, calendarId: calendar.id } })
-  // A Zoom or Webex meeting is cancelled unless the user chose to keep it.
-  try { await requireMeetingHosts().coordinator.eventDeleted(current) } catch (error) { broadcastProductivity(); throw error }
-  return store.snapshot()
-}
-
-function writableContactsConnector(accountId: string, provider: 'gmail' | 'microsoft') {
-  if (provider !== 'gmail') return microsoftContactsConnector(accountId)
-  const connector = googleContactsConnector(accountId)
-  connector.useContactGroups(requireProductivityStore().accountData(accountId).contactGroups ?? [])
-  return connector
-}
-
-// Google contactGroups management. Microsoft Graph has no contact-group API for personal contacts;
-// Outlook categories are edited through ordinary contact updates instead.
-function writableContactGroup(groupId: string) {
-  const store = requireProductivityStore()
-  const group = (store.snapshot().contactGroups ?? []).find((item) => item.id === groupId)
-  if (!group) throw new Error('That contact group is no longer available')
-  if (group.provider !== 'gmail') throw new Error('This provider does not support contact group management')
-  return { store, group, connector: writableContactsConnector(group.accountId, 'gmail') as GoogleProductivityConnector }
-}
-
-const validGroupName = (name: unknown): name is string => typeof name === 'string' && Boolean(name.trim()) && name.trim().length <= 300
-
-async function createProductivityContactGroup(accountId: string, name: string) {
-  if (accountProviders.get(accountId) !== 'gmail') throw new Error('Contact groups can be created for connected Google accounts')
-  const store = requireProductivityStore()
-  const group = await (writableContactsConnector(accountId, 'gmail') as GoogleProductivityConnector).createContactGroup(name)
-  store.upsertContactGroup(group)
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-group-created', accountId, details: { provider: 'gmail' } })
-  return store.snapshot()
-}
-
-async function renameProductivityContactGroup(groupId: string, name: string) {
-  const { store, group, connector } = writableContactGroup(groupId)
-  const renamed = await connector.renameContactGroup(group, name)
-  store.upsertContactGroup(renamed)
-  // Member contacts carry the group's display name.
-  const data = store.accountData(group.accountId)
-  const names = new Map((data.contactGroups ?? []).map((item) => [item.remoteId, item.name]))
-  for (const contact of data.contacts.filter((item) => item.groupIds?.includes(group.remoteId))) {
-    const groups = (contact.groupIds ?? []).flatMap((id) => names.get(id) ?? [])
-    store.upsertContact({ ...contact, groups, group: groups[0] ?? 'Google' })
-  }
-  return store.snapshot()
-}
-
-async function deleteProductivityContactGroup(groupId: string) {
-  const { store, group, connector } = writableContactGroup(groupId)
-  await connector.deleteContactGroup(group)
-  store.deleteContactGroup(group.id)
-  for (const contact of store.accountData(group.accountId).contacts.filter((item) => item.groupIds?.includes(group.remoteId))) {
-    const groupIds = (contact.groupIds ?? []).filter((id) => id !== group.remoteId)
-    const groups = (contact.groups ?? []).filter((name) => name !== group.name)
-    store.upsertContact({ ...contact, groupIds, groups, group: groups[0] ?? 'Google' })
-  }
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-group-deleted', accountId: group.accountId, details: { provider: 'gmail' } })
-  return store.snapshot()
-}
-
-async function updateProductivityContactGroupMembers(groupId: string, addIds: string[], removeIds: string[]) {
-  const { store, group, connector } = writableContactGroup(groupId)
-  const contacts = store.accountData(group.accountId).contacts
-  const pick = (ids: string[]) => ids.map((id) => {
-    const contact = contacts.find((item) => item.id === id)
-    if (!contact) throw new Error('A selected contact is no longer available; synchronize Contacts and try again')
-    return contact
-  })
-  const result = await connector.modifyContactGroupMembers(group, pick(addIds), pick(removeIds))
-  for (const contact of result.contacts) store.upsertContact(contact)
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-group-members-updated', accountId: group.accountId, details: { provider: 'gmail', added: addIds.length, removed: removeIds.length, skipped: result.skipped } })
-  return store.snapshot()
-}
-
-async function createProductivityContact(accountId: string, input: Contact) {
-  if (davService?.hasAccount(accountId)) {
-    const contact = await davService.createContact(accountId, input)
-    davIpc?.broadcast()
-    return { contact, snapshot: requireProductivityStore().snapshot() }
-  }
-  if (exchangeService?.hasAccount(accountId)) {
-    const contact = await exchangeService.createContact(accountId, input)
-    exchangeIpc?.broadcast()
-    return { contact, snapshot: requireProductivityStore().snapshot() }
-  }
-  const provider = accountProviders.get(accountId)
-  if (provider !== 'gmail' && provider !== 'microsoft') throw new Error('Choose a connected Google or Microsoft account')
-  const store = requireProductivityStore()
-  const saved = await writableContactsConnector(accountId, provider).createContact(input)
-  store.upsertContact(saved)
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-created', accountId, details: { provider } })
-  return { contact: saved, snapshot: store.snapshot() }
-}
-
-async function updateProductivityContact(input: Contact) {
-  const store = requireProductivityStore()
-  const current = store.snapshot().contacts.find((contact) => contact.id === input.id)
-  if (!current) throw new Error('That contact is no longer available')
-  if (current.provider === 'dav') {
-    if (current.readOnly) throw new Error('This address book is read-only')
-    const contact = await requireDavService().updateContact(current, input)
-    davIpc?.broadcast()
-    return { contact, snapshot: store.snapshot() }
-  }
-  if (current.provider === 'exchange') {
-    if (current.readOnly) throw new Error('This contacts folder is read-only')
-    const contact = await requireExchangeService().updateContact(current, input)
-    exchangeIpc?.broadcast()
-    return { contact, snapshot: store.snapshot() }
-  }
-  if (current.readOnly) throw new Error('Reconnect this account once to enable Contacts editing')
-  const conflict = contactEditConflict(current, input as Contact & { revision?: unknown })
-  if (conflict) throw new Error(conflict)
-  const saved = await writableContactsConnector(current.accountId, current.provider).updateContact(current, input)
-  store.upsertContact(saved)
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-updated', accountId: current.accountId, details: { provider: current.provider } })
-  return { contact: saved, snapshot: store.snapshot() }
-}
-
-async function deleteProductivityContact(contactId: string) {
-  const store = requireProductivityStore()
-  const current = store.snapshot().contacts.find((contact) => contact.id === contactId)
-  if (!current) throw new Error('That contact is no longer available')
-  if (current.provider === 'dav') {
-    if (current.readOnly) throw new Error('This address book is read-only')
-    await requireDavService().deleteContact(current)
-    davIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (current.provider === 'exchange') {
-    if (current.readOnly) throw new Error('This contacts folder is read-only')
-    await requireExchangeService().deleteContact(current)
-    exchangeIpc?.broadcast()
-    return store.snapshot()
-  }
-  if (current.readOnly) throw new Error('Reconnect this account once to enable Contacts editing')
-  await writableContactsConnector(current.accountId, current.provider).deleteContact(current)
-  store.deleteContact(current.id)
-  diagnostic({ level: 'info', component: 'provider', event: 'contact-deleted', accountId: current.accountId, details: { provider: current.provider } })
-  return store.snapshot()
-}
-
-function isPrivateAddress(address: string) {
-  if (isIP(address) === 4) {
-    const [a, b] = address.split('.').map(Number)
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224
-  }
-  if (isIP(address) === 6) {
-    const normalized = address.toLowerCase()
-    return normalized === '::1' || normalized === '::' || normalized.startsWith('fc') ||
-      normalized.startsWith('fd') || normalized.startsWith('fe8') || normalized.startsWith('fe9') ||
-      normalized.startsWith('fea') || normalized.startsWith('feb')
-  }
-  return true
 }
 
 let mailNotificationService: MailNotificationService | undefined
@@ -879,11 +418,11 @@ function showReplyWatchNotification(payload: Extract<import('@shared/types/mail-
 }
 
 function updateMailPolling(immediate = false) {
-  if (!mailWorker || !mainWindow) return
+  if (!mailWorker || !windows.mainWindow) return
   const intervalMs = mailPollingIntervalForWindow({
-    visible: mainWindow.isVisible(),
-    focused: mainWindow.isFocused(),
-    minimized: mainWindow.isMinimized()
+    visible: windows.mainWindow.isVisible(),
+    focused: windows.mainWindow.isFocused(),
+    minimized: windows.mainWindow.isMinimized()
   })
   void mailWorker.request({ type: 'polling', payload: { intervalMs, immediate } }).catch((error) => {
     diagnostic({ level: 'error', component: 'mail-worker', event: 'polling-update-failed', message: error instanceof Error ? error.message : String(error) })
@@ -893,9 +432,10 @@ function updateMailPolling(immediate = false) {
 async function initializeMail() {
   const userData = app.getPath('userData')
   oauthVault = new OAuthVault(join(userData, 'oauth-vault.dat'), builtInOAuthClients)
+  if (oauthVault.unreadable) diagnostic({ level: 'error', component: 'app', event: 'credential-vault-unreadable', message: 'Saved credentials could not be read. Accounts stay signed out until the vault can be read or is reset in Settings.' })
   // Deliberately outside the profile-backup allowlist: keys leave only by explicit export.
-  openPgpKeyring = new OpenPgpKeyring(join(userData, 'openpgp-keyring.dat'), { storage: safeStorage, isLocked: () => applicationLocked })
-  smimeStore = new SmimeStore(join(userData, 'smime-certificates.dat'), { storage: safeStorage, isLocked: () => applicationLocked })
+  openPgpKeyring = new OpenPgpKeyring(join(userData, 'openpgp-keyring.dat'), { storage: safeStorage, isLocked: () => appLock.locked })
+  smimeStore = new SmimeStore(join(userData, 'smime-certificates.dat'), { storage: safeStorage, isLocked: () => appLock.locked })
   mailWorker = new MailWorkerClient(
     join(import.meta.dirname, 'mail-worker.js'),
     (accountId) => requireVault().credential(accountId, accountProviders.get(accountId) ?? 'gmail'),
@@ -911,10 +451,11 @@ async function initializeMail() {
       if (['mail-changed', 'accounts-changed', 'draft-delivery'].includes(event.type)) spotlightRuntime?.mailChanged()
       if (event.type === 'accounts-changed') for (const account of event.payload) if (account.provider === 'exchange' && account.status === 'needs-auth') exchangeService?.markNeedsAuth(account.id)
       if (event.type === 'reply-watch') showReplyWatchNotification(event.payload)
-      mainWindow?.webContents.send('mail:event', event)
+      windows.mainWindow?.webContents.send('mail:event', event)
       for (const window of messageWindows.values()) if (!window.isDestroyed()) window.webContents.send('mail:event', event)
     },
-    (request) => protectOutgoingMessage(requireOpenPgp, requireSmime, request)
+    (request) => protectOutgoingMessage(requireOpenPgp, requireSmime, request),
+    { onLifecycle: onMailWorkerLifecycle }
   )
   await mailWorker.request({
     type: 'initialize',
@@ -924,7 +465,12 @@ async function initializeMail() {
       proxy: networkProxyRuntime
     }
   })
-  const accounts = await mailWorker.request<MailAccountSummary[]>({ type: 'accounts:list' })
+  await resumeMailAccounts()
+}
+
+/** Runs after the mail worker starts, and again after it restarts: accounts whose sign-in lapsed are verified and synchronized. */
+async function resumeMailAccounts() {
+  const accounts = await requireMailWorker().request<MailAccountSummary[]>({ type: 'accounts:list' })
   for (const account of accounts) {
     accountProviders.set(account.id, account.provider)
     if (account.status !== 'needs-auth' || account.archived || !account.syncEnabled) continue
@@ -944,553 +490,60 @@ async function initializeMail() {
       }
     })()
   }
+  return accounts
 }
 
-const accountColors = ['#1d7a62', '#3b6fd8', '#8a5dc7', '#c2673d', '#b04d73', '#5d7589']
-function accountColor(accountId: string) {
-  return accountColors[Number.parseInt(accountId.slice(0, 2), 16) % accountColors.length]
-}
-
-function cacheSenderFavicon(domain: string, image: Buffer | null) {
-  if (senderFaviconCache.size >= 512) senderFaviconCache.delete(senderFaviconCache.keys().next().value as string)
-  senderFaviconCache.set(domain, {
-    image,
-    expiresAt: Date.now() + (image ? 7 * 24 * 60 * 60_000 : 10 * 60_000)
+function onMailWorkerLifecycle(event: MailWorkerLifecycleEvent) {
+  const { type, ...details } = event
+  diagnostic({
+    level: type === 'restarting' || type === 'restarted' ? 'info' : 'error',
+    component: 'mail-worker',
+    event: `worker-${type}`,
+    message: 'message' in event ? event.message : undefined,
+    details
   })
-  return image
-}
-
-async function loadSenderFaviconCandidate(domain: string) {
-  const cached = senderFaviconCache.get(domain)
-  if (cached && cached.expiresAt > Date.now()) return cached.image
-  senderFaviconCache.delete(domain)
-  const existing = senderFaviconCandidateRequests.get(domain)
-  if (existing) return existing
-  const request = (async () => {
-    try {
-      const target = new URL('https://www.google.com/s2/favicons')
-      target.searchParams.set('domain_url', `https://${domain}`)
-      target.searchParams.set('sz', '64')
-      const response = await fetchWithNetworkProxy(target.toString(), {
-        credentials: 'omit',
-        headers: { 'User-Agent': 'Aerio sender icon resolver', Accept: 'image/png,image/x-icon,image/*' }
-      })
-      const declaredSize = Number(response.headers.get('content-length') ?? 0)
-      if (!response.ok || declaredSize > 512 * 1024) return cacheSenderFavicon(domain, null)
-      const encoded = Buffer.from(await response.arrayBuffer())
-      if (!encoded.length || encoded.length > 512 * 1024) return cacheSenderFavicon(domain, null)
-      const image = nativeImage.createFromBuffer(encoded)
-      if (image.isEmpty()) return cacheSenderFavicon(domain, null)
-      const normalized = image.resize({ width: 64, height: 64, quality: 'best' }).toPNG()
-      return cacheSenderFavicon(domain, normalized.length ? normalized : null)
-    } catch {
-      return cacheSenderFavicon(domain, null)
-    }
-  })()
-  senderFaviconCandidateRequests.set(domain, request)
-  try {
-    return await request
-  } finally {
-    senderFaviconCandidateRequests.delete(domain)
-  }
-}
-
-async function loadSenderFavicon(domain: string) {
-  const cached = senderFaviconCache.get(domain)
-  if (cached?.image && cached.expiresAt > Date.now()) return cached.image
-  const existing = senderFaviconResolutionRequests.get(domain)
-  if (existing) return existing
-  const request = (async () => {
-    for (const candidate of faviconDomainCandidates(domain)) {
-      const image = await loadSenderFaviconCandidate(candidate)
-      if (image) return cacheSenderFavicon(domain, image)
-    }
-    return cacheSenderFavicon(domain, null)
-  })()
-  senderFaviconResolutionRequests.set(domain, request)
-  try {
-    return await request
-  } finally {
-    senderFaviconResolutionRequests.delete(domain)
-  }
-}
-
-function registerRemoteImageProtocol() {
-  protocol.handle('aerio-image', async (request) => {
-    try {
-      const url = new URL(request.url)
-      if (url.hostname === 'favicon') {
-        const requestedDomain = decodeURIComponent(url.pathname.replace(/^\//, '')).toLowerCase()
-        const domain = senderDomainFromEmail(`sender@${requestedDomain}`)
-        if (!domain || domain !== requestedDomain) return new Response('Blocked', { status: 403 })
-        const image = await loadSenderFavicon(domain)
-        return image
-          ? new Response(Uint8Array.from(image), { headers: { 'Cache-Control': 'public, max-age=604800, immutable', 'Content-Type': 'image/png' } })
-          : new Response('No sender icon', { status: 404 })
-      }
-      if (url.hostname !== 'fetch') return new Response('Not found', { status: 404 })
-      const encoded = url.pathname.replace(/^\//, '')
-      const remote = Buffer.from(encoded, 'base64url').toString('utf8')
-      return await fetchRemoteImage(remote, {
-        lookup: (hostname) => lookup(hostname, { all: true }),
-        isPrivateAddress,
-        fetch: (target, init) => fetchWithNetworkProxy(target, init)
-      })
-    } catch {
-      return new Response('Invalid image URL', { status: 400 })
-    }
-  })
-}
-
-function loadPreferences(): AppPreferences {
-  if (!database) throw new Error('Aerio database is not ready')
-  const result = database.prepare('SELECT payload FROM app_preferences WHERE id = 1').get() as { payload?: unknown } | undefined
-  if (!result) return createDefaultPreferences()
-  const parsed: unknown = JSON.parse(String(result.payload))
-  const preferences = preferencesFromUnknown(parsed)
-  if (!preferences) throw new Error('Stored Aerio preferences are invalid')
-  return preferences
-}
-
-function savePreferences(preferences: AppPreferences) {
-  if (!database) throw new Error('Aerio database is not ready')
-  const normalized = preferencesFromUnknown(preferences)
-  if (!normalized) throw new Error('Refusing to save invalid Aerio preferences')
-  // Register before acknowledging a preference save, so an unavailable or
-  // unowned startup entry cannot leave a falsely successful checkbox behind.
-  if (app.isPackaged) {
-    if (process.platform === 'win32') app.setLoginItemSettings({ openAtLogin: Boolean(normalized.settings.launchAtLogin), args: ['--aerio-login'] })
-    else if (process.platform === 'darwin' && (normalized.settings.launchAtLogin ||
-      Boolean(normalized.settings.launchAtLogin) !== Boolean(loadPreferences().settings.launchAtLogin))) registerMacLoginItem(app, Boolean(normalized.settings.launchAtLogin))
-    else if (process.platform === 'linux' && (normalized.settings.launchAtLogin ||
-      Boolean(normalized.settings.launchAtLogin) !== Boolean(loadPreferences().settings.launchAtLogin))) setLinuxLoginItem(Boolean(normalized.settings.launchAtLogin), {
-      home: homedir(), configHome: process.env.XDG_CONFIG_HOME, executable: process.execPath, appImage: process.env.APPIMAGE
+  if (type === 'restarted') {
+    // The client already replayed initialize, network and polling; main repeats its own start-up step and refreshes every window.
+    void resumeMailAccounts().then((accounts) => {
+      for (const window of BrowserWindow.getAllWindows()) { try { window.webContents.send('mail:event', { type: 'accounts-changed', payload: accounts }) } catch { /* Closing window. */ } }
+    }).catch((error) => {
+      diagnostic({ level: 'error', component: 'mail-worker', event: 'worker-resume-failed', message: error instanceof Error ? error.message : String(error) })
     })
   }
-  const updatedAt = new Date().toISOString()
-  database.prepare(
-    `INSERT INTO app_preferences (id, schema_version, payload, updated_at)
-     VALUES (1, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       schema_version = excluded.schema_version,
-       payload = excluded.payload,
-        updated_at = excluded.updated_at`
-  ).run(normalized.schemaVersion, JSON.stringify(normalized), updatedAt)
-  return { savedAt: updatedAt }
+  if (type === 'gave-up') void reportMailEngineStopped()
 }
 
-interface AppLockRecord {
-  salt: string
-  verifier: string
-}
-
-function loadAppLockRecord(): AppLockRecord | undefined {
-  if (!database) throw new Error('Aerio database is not ready')
-  const result = database.prepare('SELECT salt, verifier FROM app_lock WHERE id = 1').get() as Partial<AppLockRecord> | undefined
-  if (!result) return
-  if (typeof result.salt !== 'string' || typeof result.verifier !== 'string' ||
-      !/^[A-Za-z0-9+/]{22}==$/.test(result.salt) || !/^[A-Za-z0-9+/]{43}=$/.test(result.verifier)) {
-    throw new Error('Stored Aerio app-lock data is invalid')
+/** The worker client stopped restarting the mail engine; only a restart of Aerio brings mail back. */
+async function reportMailEngineStopped() {
+  if (hideTestWindows || quitCoordinator.stage !== 'running') return
+  const options: Electron.MessageBoxOptions = {
+    type: 'error',
+    title: 'Aerio mail stopped',
+    message: 'The mail engine stopped and could not be restarted.',
+    detail: 'Mail will not sync, send or open until Aerio restarts. Calendar, contacts, tasks and notes keep working. Unsent drafts are kept.',
+    buttons: ['Restart Aerio', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
   }
-  return { salt: result.salt, verifier: result.verifier }
-}
-
-function appLockStatus() {
-  const enabled = Boolean(loadAppLockRecord())
-  return { enabled, locked: enabled && applicationLocked }
-}
-
-function validAppLockPassphrase(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 8 && value.length <= 256 && value.trim().length >= 8
-}
-
-function appLockVerifier(passphrase: string, salt: Buffer) {
-  return scryptSync(passphrase, salt, 32)
-}
-
-function verifyAppLockPassphrase(passphrase: unknown, record = loadAppLockRecord()) {
-  if (!record) throw new Error('Aerio app lock is not enabled')
-  if (typeof passphrase !== 'string' || passphrase.length > 256) throw new Error('Enter the app-lock passphrase')
-  const wait = unlockBlockedUntil - Date.now()
-  if (wait > 0) throw new Error(`Too many attempts. Try again in ${Math.ceil(wait / 1_000)} seconds`)
-  const actual = appLockVerifier(passphrase, Buffer.from(record.salt, 'base64'))
-  const expected = Buffer.from(record.verifier, 'base64')
-  if (!timingSafeEqual(actual, expected)) {
-    failedUnlockAttempts += 1
-    if (failedUnlockAttempts >= 5) {
-      unlockBlockedUntil = Date.now() + 30_000
-      failedUnlockAttempts = 0
-    }
-    throw new Error('The app-lock passphrase is incorrect')
-  }
-  failedUnlockAttempts = 0
-  unlockBlockedUntil = 0
-}
-
-function publishAppLockStatus() {
-  const status = appLockStatus()
-  if (status.locked) mailNotificationService?.clear()
-  aiAssistantRuntime?.lockChanged()
-  BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('app-lock:status-changed', status))
-  // Locking clears Chat's decrypted renderer state and transient verification emoji; unlocking opens a pending notification route.
-  providerChatRuntime?.broadcast()
-  chatRuntime?.lockChanged(status.locked)
-  mcpAutomation?.lockChanged()
-  spotlightRuntime?.lockChanged()
-  return status
-}
-
-function enableAppLock(passphrase: unknown) {
-  if (loadAppLockRecord()) throw new Error('Aerio app lock is already enabled')
-  if (!validAppLockPassphrase(passphrase)) throw new Error('Use a passphrase of 8 to 256 characters')
-  const salt = randomBytes(16)
-  const verifier = appLockVerifier(passphrase, salt)
-  const updatedAt = new Date().toISOString()
-  database!.prepare(
-    `INSERT INTO app_lock (id, salt, verifier, updated_at) VALUES (1, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, verifier = excluded.verifier, updated_at = excluded.updated_at`
-  ).run(salt.toString('base64'), verifier.toString('base64'), updatedAt)
-  applicationLocked = false
-  return publishAppLockStatus()
-}
-
-function disableAppLock(passphrase: unknown) {
-  verifyAppLockPassphrase(passphrase)
-  database!.prepare('DELETE FROM app_lock WHERE id = 1').run()
-  applicationLocked = false
-  return publishAppLockStatus()
-}
-
-function lockApplication() {
-  if (!loadAppLockRecord()) return appLockStatus()
-  applicationLocked = true
-  openPgpKeyring?.lock()
-  smimeStore?.lock()
-  for (const window of messageWindows.values()) window.close()
-  return publishAppLockStatus()
-}
-
-function unlockApplication(passphrase: unknown) {
-  const record = loadAppLockRecord()
-  if (!record) {
-    applicationLocked = false
-    return appLockStatus()
-  }
-  verifyAppLockPassphrase(passphrase, record)
-  applicationLocked = false
-  return publishAppLockStatus()
-}
-
-function boundsPath() {
-  return join(app.getPath('userData'), 'window-bounds.json')
-}
-
-function loadBounds() {
   try {
-    const value = JSON.parse(readFileSync(boundsPath(), 'utf8')) as Electron.Rectangle
-    if (value.width >= 980 && value.height >= 640) return value
-  } catch {
-    // Use the balanced default below.
-  }
-  return { width: 1480, height: 900 }
-}
-
-function saveBounds() {
-  if (!mainWindow || mainWindow.isMaximized() || mainWindow.isMinimized()) return
-  clearTimeout(lastBoundsWrite)
-  lastBoundsWrite = setTimeout(() => {
-    if (mainWindow) writeFileSync(boundsPath(), JSON.stringify(mainWindow.getBounds()))
-  }, 250)
-}
-
-function iconPath() {
-  const candidate = app.isPackaged
-    ? join(process.resourcesPath, 'build', 'icon.png')
-    : join(app.getAppPath(), 'resources', 'icon.png')
-  return existsSync(candidate) ? candidate : undefined
-}
-
-function configureRendererWindow(window: BrowserWindow) {
-  window.on('maximize', () => window.webContents.send('window:maximized-state', true))
-  window.on('unmaximize', () => window.webContents.send('window:maximized-state', false))
-  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url === 'about:blank' && frameName.startsWith('aerio-modal-')) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          minWidth: 420,
-          minHeight: 420,
-          frame: true,
-          autoHideMenuBar: true,
-          title: 'Aerio',
-          backgroundColor: '#f4f5f7',
-          show: !hideTestWindows,
-          icon: iconPath(),
-          webPreferences: {
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false
-          }
-        }
-      }
-    }
-    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  window.webContents.on('did-create-window', (child, details) => {
-    if (details.frameName.startsWith('aerio-modal-')) configureRendererWindow(child)
-  })
-  window.webContents.on('will-navigate', (event, url) => {
-    if (url === window.webContents.getURL()) return
-    event.preventDefault()
-    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
-  })
-}
-
-function loadRenderer(window: BrowserWindow, query?: Record<string, string>) {
-  if (process.env.ELECTRON_RENDERER_URL) {
-    const url = new URL(process.env.ELECTRON_RENDERER_URL)
-    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value)
-    void window.loadURL(url.toString())
-  } else {
-    void window.loadFile(join(import.meta.dirname, '../../dist/index.html'), query ? { query } : undefined)
-  }
-}
-
-function validMessageWindowRequest(value: unknown): value is MessageWindowRequest {
-  if (!value || typeof value !== 'object') return false
-  const input = value as Partial<MessageWindowRequest> & { accountId?: unknown; threadId?: unknown; messageId?: unknown }
-  const validText = (text: unknown) => typeof text === 'string' && text.length > 0 && text.length <= 1_000
-  if (!validText(input.title)) return false
-  return input.source === 'connected' && validText(input.accountId) && validText(input.threadId) && (input.messageId === undefined || validText(input.messageId))
-}
-
-function createMessageWindow(input: MessageWindowRequest) {
-  if (appLockStatus().locked) throw new Error('Unlock Aerio before opening a message window')
-  const key = `mail:${input.accountId}:${input.threadId}:${input.messageId ?? 'thread'}`
-  const existing = messageWindows.get(key)
-  if (existing && !existing.isDestroyed()) {
-    if (existing.isMinimized()) existing.restore()
-    if (!hideTestWindows) {
-      existing.show()
-      existing.focus()
-    }
-    return
-  }
-
-  const messageWindow = new BrowserWindow({
-    width: 900,
-    height: 760,
-    minWidth: 640,
-    minHeight: 480,
-    show: false,
-    frame: false,
-    title: input.title.slice(0, 180),
-    backgroundColor: '#f4f5f7',
-    icon: iconPath(),
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/preload.cjs'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
-  messageWindows.set(key, messageWindow)
-  configureRendererWindow(messageWindow)
-  messageWindow.once('ready-to-show', () => { if (!hideTestWindows) messageWindow.show() })
-  messageWindow.once('closed', () => messageWindows.delete(key))
-  loadRenderer(messageWindow, { view: 'message', source: 'connected', accountId: input.accountId, threadId: input.threadId, ...(input.messageId ? { messageId: input.messageId } : {}) })
-}
-
-function createWindow() {
-  const startMinimized = initialWindow && (process.argv.includes('--aerio-login') ||
-    (process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin))
-  initialWindow = false
-  mainWindow = new BrowserWindow({
-    ...loadBounds(),
-    minWidth: 1020,
-    minHeight: 660,
-    show: false,
-    frame: false,
-    title: 'Aerio',
-    backgroundColor: '#f4f5f7',
-    icon: iconPath(),
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/preload.cjs'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
-
-  mainWindow.on('ready-to-show', () => {
-    if (!hideTestWindows) {
-      mainWindow?.show()
-      if (startMinimized) mainWindow?.minimize()
-    }
-    const capturePath = process.env.AERIO_CAPTURE_PATH
-    if (capturePath) {
-      setTimeout(() => {
-        void mainWindow?.webContents.capturePage().then((image) => {
-          writeFileSync(capturePath, image.toPNG())
-          quitting = true
-          app.quit()
-        })
-      }, 1_500)
-    }
-  })
-  mainWindow.on('resize', saveBounds)
-  mainWindow.on('move', saveBounds)
-  mainWindow.on('show', () => { stopTrayMonitor(); closeGeneration++; updateMailPolling(true) })
-  mainWindow.on('focus', () => updateMailPolling(true))
-  mainWindow.on('restore', () => { stopTrayMonitor(); closeGeneration++; updateMailPolling(true) })
-  mainWindow.on('hide', () => { updateMailPolling(); lockApplication() })
-  mainWindow.on('blur', () => updateMailPolling())
-  mainWindow.on('minimize', () => updateMailPolling())
-  mainWindow.on('close', (event) => {
-    const closeToTray = loadPreferences().settings.closeToTray
-    if (!quitting && closeToTray) {
-      event.preventDefault()
-      void closeToBackground()
-    }
-  })
-  mainWindow.on('closed', () => { mainWindow = null })
-  configureRendererWindow(mainWindow)
-  loadRenderer(mainWindow, process.env.AERIO_CAPTURE_PATH ? { workspace: 'connected' } : undefined)
-  return mainWindow
-}
-
-function openMainWindow(compose = false) {
-  if (!mainWindow) {
-    const window = createWindow()
-    if (compose && !appLockStatus().locked) window.webContents.once('did-finish-load', () => window.webContents.send('command:compose'))
-    return
-  }
-  if (mainWindow.isMinimized()) mainWindow.restore()
-    if (!hideTestWindows) {
-      mainWindow.show()
-      mainWindow.focus()
-    }
-  if (compose && !appLockStatus().locked) mainWindow.webContents.send('command:compose')
-}
-
-function stopTrayMonitor() {
-  if (trayMonitor) clearInterval(trayMonitor)
-  trayMonitor = undefined
-}
-
-function minimizeForBackground(window: BrowserWindow) {
-  // Retain a taskbar entry so a desktop without a tray can reopen Aerio.
-  if (!hideTestWindows) window.show()
-  window.minimize()
-}
-
-async function closeToBackground() {
-  const window = mainWindow
-  const generation = ++closeGeneration
-  if (!window) return
-  lockApplication()
-  const available = tray && !tray.isDestroyed() &&
-    (process.platform !== 'linux' || await linuxTrayHostAvailable())
-  if (quitting || window.isDestroyed() || mainWindow !== window || generation !== closeGeneration) return
-  if (!available) { minimizeForBackground(window); return }
-  window.hide()
-  if (process.platform === 'linux') {
-    stopTrayMonitor()
-    let probing = false
-    trayMonitor = setInterval(() => {
-      if (probing) return
-      probing = true
-      void linuxTrayHostAvailable().then((reachable) => {
-        if (!reachable && !quitting && mainWindow === window && !window.isDestroyed() && !window.isVisible()) {
-          minimizeForBackground(window)
-        }
-      }).finally(() => { probing = false })
-    }, 3_000)
-    trayMonitor.unref()
-  }
-}
-
-function createTray() {
-  try {
-    const path = process.platform === 'darwin'
-      ? join(app.isPackaged ? join(process.resourcesPath, 'build') : join(app.getAppPath(), 'resources'), 'trayTemplate.png')
-      : iconPath()
-    let image = path ? nativeImage.createFromPath(path) : nativeImage.createEmpty()
-    if (image.isEmpty()) return
-    if (process.platform === 'darwin') image.setTemplateImage(true)
-    else image = image.resize({ width: 20, height: 20 })
-    tray = new Tray(image)
-    tray.setToolTip('Aerio')
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Open Aerio', click: () => openMainWindow() },
-      { type: 'separator' },
-      { label: 'Compose message', click: () => openMainWindow(true) },
-      { type: 'separator' },
-      { label: 'Quit Aerio', click: () => { quitting = true; app.quit() } }
-    ]))
-    tray.on('double-click', () => openMainWindow())
-    if (process.platform === 'linux') tray.on('click', () => openMainWindow())
-  } catch {
-    try { tray?.destroy() } catch { /* Preserve the usable window even if native cleanup fails. */ }
-    tray = null
-    diagnostic({ level: 'warn', component: 'app', event: 'tray-unavailable', message: 'Background close will retain a taskbar window.' })
+    // A window hidden in the tray cannot carry the dialog.
+    const owner = windows.mainWindow
+    const result = await showMessageBox(owner && !owner.isDestroyed() && owner.isVisible() ? owner : null, options)
+    if (result.response !== 0) return
+    app.relaunch()
+    app.quit()
+  } catch (error) {
+    diagnostic({ level: 'error', component: 'app', event: 'mail-engine-dialog-failed', message: error instanceof Error ? error.message : String(error) })
   }
 }
 
 function registerIpc() {
   unifiedViewsStore = new MailUnifiedViewsStore(join(app.getPath('userData'), 'mail-unified-views.sqlite'))
   registerMailUnifiedViews({ ipc: ipcMain, store: unifiedViewsStore, accounts: () => requireMailWorker().request<MailAccountSummary[]>({ type: 'accounts:list' }), locked: () => appLockStatus().locked,
-    changed: (snapshot) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('mail:unified-views:changed', snapshot)) })
+    changed: (snapshot) => broadcast('mail:unified-views:changed', snapshot) })
 
-  const tasks = () => {
-    if (!taskService) throw new Error('Task storage is not ready')
-    return taskService
-  }
-  const taskId = (value: unknown) => {
-    if (typeof value !== 'string' || !value || value.length > 2048) throw new Error('Invalid task identity')
-    return value
-  }
-  ipcMain.handle('tasks:snapshot', () => tasks().snapshot())
-  ipcMain.handle('tasks:list:create', (_event, accountId: unknown, title: string) => tasks().createList(taskId(accountId), title))
-  ipcMain.handle('tasks:list:rename', (_event, listId: unknown, title: string) => tasks().renameList(taskId(listId), title))
-  ipcMain.handle('tasks:list:delete', (_event, listId: unknown) => tasks().deleteList(taskId(listId)))
-  ipcMain.handle('tasks:list:resolve', (_event, id: unknown, resolution: TaskResolution) => tasks().resolveList(taskId(id), resolution))
-  ipcMain.handle('tasks:export', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.SaveDialogOptions = { title: 'Back up connected tasks', defaultPath: `Aerio-connected-tasks-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'Aerio connected tasks', extensions: ['json'] }] }
-    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
-    if (result.canceled || !result.filePath) return {}
-    const exported = await tasks().exportBackup()
-    const backup = taskExtras ? taskExtras.embedBackup(exported) : exported
-    const contents = `${JSON.stringify(backup, null, 2)}\n`
-    if (Buffer.byteLength(contents, 'utf8') > 150 * 1024 * 1024) throw new Error('Connected-task backups must be smaller than 150 MB')
-    writeFileSync(result.filePath, contents, { encoding: 'utf8', mode: 0o600 })
-    return { savedPath: result.filePath }
-  })
-  ipcMain.handle('tasks:import', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.OpenDialogOptions = { title: 'Restore connected tasks', filters: [{ name: 'Aerio connected tasks', extensions: ['json'] }], properties: ['openFile'] }
-    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
-    const path = result.filePaths[0]
-    if (result.canceled || !path) return
-    const file = statSync(path)
-    if (!file.isFile() || file.size > 150 * 1024 * 1024) throw new Error('Choose a connected-task backup smaller than 150 MB')
-    let parsed: unknown
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) } catch { throw new Error('That file is not a readable connected-task backup') }
-    const validated = parseTaskBackup(parsed)
-    const materialized = taskExtras ? taskExtras.materializeBackup(validated) : { backup: validated, created: [] }
-    try { return await tasks().restoreBackup(materialized.backup) }
-    catch (error) { taskExtras?.removeFiles(materialized.created); throw error }
-  })
-  ipcMain.handle('tasks:sync', (_event, id: unknown) => tasks().sync(taskId(id)))
-  ipcMain.handle('tasks:create', (_event, accountId: unknown, listId: unknown, input: ProviderTaskInput, parentId: unknown, local?: TaskLocalMetadata) => tasks().create(taskId(accountId), taskId(listId), input, parentId === undefined ? undefined : taskId(parentId), local))
-  ipcMain.handle('tasks:update', (_event, id: unknown, patch: TaskFieldPatch, local?: TaskLocalMetadata) => tasks().update(taskId(id), patch, local))
-  ipcMain.handle('tasks:delete', (_event, id: unknown) => tasks().delete(taskId(id)))
-  ipcMain.handle('tasks:move', (_event, id: unknown, parentId: unknown) => tasks().move(taskId(id), parentId === undefined ? undefined : taskId(parentId)))
-  ipcMain.handle('tasks:local', (_event, id: unknown, local: TaskLocalMetadata) => tasks().setLocal(taskId(id), local))
-  ipcMain.handle('tasks:undo', (_event, id: unknown) => tasks().undo(taskId(id)))
-  ipcMain.handle('tasks:resolve', (_event, id: unknown, resolution: TaskResolution) => tasks().resolve(taskId(id), resolution))
+  registerTaskIpc(ipcMain, context)
   messageLocalStore = new MessageLocalStore(join(app.getPath('userData'), 'message-local.sqlite'))
   mailTemplateStore = new MailTemplateStore(join(app.getPath('userData'), 'mail-templates.sqlite'), join(app.getPath('userData'), 'template-attachments'), (path) => approvedAttachmentPaths.has(path))
   try { mailTemplateStore.cleanupOrphanedFiles() } catch { /* Orphaned template files are retried on the next launch. */ }
@@ -1504,7 +557,7 @@ function registerIpc() {
   registerOpenPgp({ keyring: requireOpenPgp(), worker: requireMailWorker })
   registerSmime({ store: requireSmime(), worker: requireMailWorker })
   registerMessageTools({ worker: requireMailWorker, productivity: requireProductivityStore, local: messageLocalStore, changed: (local) => {
-    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('productivity:changed', { local })
+    broadcast('productivity:changed', { local })
   } })
   aiAssistantRuntime = registerAiAssistant({ worker: requireMailWorker, locked: () => appLockStatus().locked, store: new AiAssistantStore(join(app.getPath('userData'), 'ai-assistant.json'), join(app.getPath('userData'), 'ai-assistant-key.dat')) })
   const automaticReplies = new AutomaticRepliesService({
@@ -1556,7 +609,7 @@ function registerIpc() {
     switchFailed: () => spotlightRuntime?.profileSwitchCancelled(),
     canSwitch: () => {
       if (appLockStatus().locked) throw new Error('Unlock Aerio before switching application profiles.')
-      return !BrowserWindow.getAllWindows().some((window) => window !== mainWindow && (window.isVisible() || new URL(window.webContents.getURL() || 'about:blank').searchParams.get('view') === 'message'))
+      return !BrowserWindow.getAllWindows().some((window) => window !== windows.mainWindow && (window.isVisible() || new URL(window.webContents.getURL() || 'about:blank').searchParams.get('view') === 'message'))
     },
     restart: (args) => {
       app.relaunch({ args })
@@ -1583,217 +636,12 @@ function registerIpc() {
   registerSettingsSync(ipcMain, settingsSync)
   settingsSync.start()
   registerMessageToolbar({ ipcMain, load: loadPreferences, save: savePreferences,
-    broadcast: (commands) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('message-toolbar:changed', commands)) })
+    broadcast: (commands) => broadcast('message-toolbar:changed', commands) })
   ipcMain.handle('preferences:load', () => loadPreferences())
   ipcMain.handle('preferences:save', (_event, preferences: AppPreferences) => savePreferences(preferences))
-  ipcMain.handle('app-lock:status', () => appLockStatus())
-  ipcMain.handle('app-lock:enable', (_event, passphrase: unknown) => enableAppLock(passphrase))
-  ipcMain.handle('app-lock:disable', (_event, passphrase: unknown) => disableAppLock(passphrase))
-  ipcMain.handle('app-lock:lock', () => lockApplication())
-  ipcMain.handle('app-lock:unlock', (_event, passphrase: unknown) => unlockApplication(passphrase))
-  ipcMain.handle('files:choose', async (): Promise<Attachment[]> => {
-    const options: Electron.OpenDialogOptions = { properties: ['openFile', 'multiSelections'] }
-    const result = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, options)
-      : await dialog.showOpenDialog(options)
-    if (result.canceled) return []
-    return result.filePaths.map((path) => {
-      approvedAttachmentPaths.add(path)
-      return {
-        id: crypto.randomUUID(),
-        name: basename(path),
-        size: statSync(path).size,
-        path,
-        mime: extname(path).slice(1)
-      }
-    })
-  })
-  ipcMain.handle('profile:image:choose', async (event): Promise<string | undefined> => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.OpenDialogOptions = {
-      title: 'Choose a profile picture',
-      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
-      properties: ['openFile']
-    }
-    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
-    const path = result.filePaths[0]
-    if (result.canceled || !path) return
-    const image = nativeImage.createFromPath(path)
-    if (image.isEmpty()) throw new Error('That image could not be opened')
-    const size = image.getSize()
-    const scale = Math.min(1, 256 / Math.max(size.width, size.height))
-    return image.resize({
-      width: Math.max(1, Math.round(size.width * scale)),
-      height: Math.max(1, Math.round(size.height * scale)),
-      quality: 'best'
-    }).toDataURL()
-  })
-  ipcMain.handle('notification:show', (_event, input: { title: string; body: string }) => {
-    if (!hideTestWindows && Notification.isSupported()) new Notification({ title: input.title.slice(0, 80), body: input.body.slice(0, 240), icon: iconPath() }).show()
-  })
-  ipcMain.handle('productivity:snapshot', () => requireProductivityStore().snapshot())
-  ipcMain.handle('productivity:local-snapshot', () => requireProductivityStore().localSnapshot())
-  ipcMain.handle('productivity:local-save', (_event, snapshot: unknown) => {
-    if (!validLocalModules(snapshot)) throw new Error('Local Tasks or Notes data is invalid')
-    const store = requireProductivityStore()
-    const previous = store.localSnapshot()
-    const next = normalizeRichNotes(snapshot)
-    store.saveLocal(next)
-    cleanupRemovedNoteAttachments(previous, next)
-    taskExtras?.localChanged()
-    serverNotes?.service.localSaved(next)
-  })
-  // Rich Notes pictures (docs/features/notes/rich-notes.md): stored beside note attachments, read back for display only.
-  ipcMain.handle('productivity:note-image-save', (_event, input: unknown): Attachment => {
-    if (applicationLocked) throw new Error('Unlock Aerio to add pictures to notes')
-    const upload = parseNoteImageUpload(input)
-    mkdirSync(noteAttachmentsDirectory(), { recursive: true })
-    const path = join(noteAttachmentsDirectory(), `${crypto.randomUUID()}.${upload.extension}`)
-    writeFileSync(path, upload.bytes, { mode: 0o600 })
-    return noteImageAttachment(crypto.randomUUID(), upload, path)
-  })
-  ipcMain.handle('productivity:note-image-read', (_event, path: unknown) => {
-    if (applicationLocked) throw new Error('Unlock Aerio to view note pictures')
-    if (typeof path !== 'string' || !path || path.length > 32_767 || !isManagedNoteAttachmentPath(path) || !existsSync(path)) throw new Error('That note picture is no longer available')
-    const file = statSync(path)
-    if (!file.isFile() || file.size > NOTE_ATTACHMENT_MAX_BYTES) throw new Error('That note picture is no longer available')
-    return noteImageDataUrl(readFileSync(path))
-  })
-  ipcMain.handle('productivity:note-attachments-choose', async (event): Promise<Attachment[]> => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.OpenDialogOptions = { title: 'Attach files to note', properties: ['openFile', 'multiSelections'] }
-    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
-    if (result.canceled) return []
-    if (result.filePaths.length > 50) throw new Error('Attach no more than 50 files to a note')
-    const files = result.filePaths.map((source) => ({ source, file: statSync(source) }))
-    for (const { source, file } of files) {
-      if (!file.isFile() || file.size > NOTE_ATTACHMENT_MAX_BYTES) throw new Error(`“${basename(source)}” must be a file no larger than 25 MB`)
-    }
-    mkdirSync(noteAttachmentsDirectory(), { recursive: true })
-    const copiedPaths: string[] = []
-    try {
-      return files.map(({ source, file }) => {
-        const extension = extname(source)
-        const path = join(noteAttachmentsDirectory(), `${crypto.randomUUID()}${extension.length <= 12 ? extension : ''}`)
-        copyFileSync(source, path)
-        copiedPaths.push(path)
-        return { id: crypto.randomUUID(), name: basename(source), size: file.size, path, mime: extension.slice(1) || undefined }
-      })
-    } catch (error) {
-      for (const path of copiedPaths) {
-        try { if (existsSync(path)) unlinkSync(path) } catch { /* Do not mask the copy error. */ }
-      }
-      throw error
-    }
-  })
-  ipcMain.handle('productivity:note-attachment-open', async (_event, path: unknown) => {
-    if (typeof path !== 'string' || !path || path.length > 32_767 || !isManagedNoteAttachmentPath(path) || !existsSync(path)) throw new Error('That note attachment is no longer available')
-    const error = await shell.openPath(path)
-    return error ? { error } : {}
-  })
-  ipcMain.handle('productivity:local-export', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const filename = `Aerio-local-data-${new Date().toISOString().slice(0, 10)}.json`
-    const options: Electron.SaveDialogOptions = {
-      title: 'Export Aerio local data',
-      defaultPath: filename,
-      filters: [{ name: 'Aerio local data', extensions: ['json'] }]
-    }
-    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
-    if (result.canceled || !result.filePath) return {}
-    const backup = createLocalDataBackup(requireProductivityStore().localSnapshot(), mailTemplateStore)
-    writeFileSync(result.filePath, `${JSON.stringify(backup, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-    return { savedPath: result.filePath }
-  })
-  ipcMain.handle('productivity:local-import', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.OpenDialogOptions = {
-      title: 'Restore Aerio local data',
-      filters: [{ name: 'Aerio local data', extensions: ['json'] }],
-      properties: ['openFile']
-    }
-    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
-    const path = result.filePaths[0]
-    if (result.canceled || !path) return
-    const file = statSync(path)
-    if (!file.isFile() || file.size > 150 * 1024 * 1024) throw new Error('Choose an Aerio local-data backup smaller than 150 MB')
-    let parsed: unknown
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) }
-    catch { throw new Error('That file is not a readable Aerio local-data backup') }
-    const backup = localDataBackupFromUnknown(parsed)
-    if (!backup) throw new Error('That backup is invalid or was created by an unsupported Aerio version')
-    const templates = backup.mailTemplates && mailTemplateStore ? mailTemplateStore.prepareRestore(backup.mailTemplates, 'replace') : undefined
-    let materialized: ReturnType<typeof materializeLocalDataBackup>
-    try { materialized = materializeLocalDataBackup(backup, taskExtras) }
-    catch (error) {
-      templates?.rollback()
-      throw error
-    }
-    const { snapshot: restored, createdPaths } = materialized
-    const store = requireProductivityStore()
-    const previous = store.localSnapshot()
-    try { store.saveLocal(restored) }
-    catch (error) {
-      templates?.rollback()
-      for (const path of createdPaths) {
-        try { if (existsSync(path)) unlinkSync(path) } catch { /* Do not mask the storage error. */ }
-      }
-      throw error
-    }
-    cleanupRemovedNoteAttachments(previous, restored)
-    taskExtras?.localChanged()
-    templates?.commit()
-    return restored
-  })
-  ipcMain.handle('productivity:sync', (_event, accountId: string) => {
-    if (typeof accountId !== 'string' || !accountId || accountId.length > 200) throw new Error('Choose a valid account to synchronize')
-    return syncProductivity(accountId)
-  })
-  ipcMain.handle('productivity:event-create', (_event, input: unknown) => {
-    if (!validCalendarEvent(input)) throw new Error('Enter valid event details')
-    return createProductivityEvent(input)
-  })
-  ipcMain.handle('productivity:event-update', (_event, input: unknown, scope?: unknown) => {
-    if (!validCalendarEvent(input)) throw new Error('Enter valid event details')
-    if (!validEventScope(scope)) throw new Error('Choose which events to change')
-    return updateProductivityEvent(input, scope)
-  })
-  ipcMain.handle('productivity:event-delete', (_event, eventId: unknown, scope?: unknown) => {
-    if (typeof eventId !== 'string' || !eventId || eventId.length > 500) throw new Error('Choose a valid event')
-    if (!validEventScope(scope)) throw new Error('Choose which events to delete')
-    return deleteProductivityEvent(eventId, scope)
-  })
-  ipcMain.handle('productivity:contact-create', (_event, accountId: unknown, input: unknown) => {
-    if (typeof accountId !== 'string' || !accountId || accountId.length > 200) throw new Error('Choose a valid provider account')
-    if (!validContact(input)) throw new Error('Enter valid contact details')
-    return createProductivityContact(accountId, input)
-  })
-  ipcMain.handle('productivity:contact-update', (_event, input: unknown) => {
-    if (!validContact(input)) throw new Error('Enter valid contact details')
-    return updateProductivityContact(input)
-  })
-  ipcMain.handle('productivity:contact-delete', (_event, contactId: unknown) => {
-    if (typeof contactId !== 'string' || !contactId || contactId.length > 500) throw new Error('Choose a valid contact')
-    return deleteProductivityContact(contactId)
-  })
-  const validId = (value: unknown): value is string => typeof value === 'string' && Boolean(value) && value.length <= 500
-  ipcMain.handle('productivity:contact-group-create', (_event, accountId: unknown, name: unknown) => {
-    if (!validId(accountId) || !validGroupName(name)) throw new Error('Enter a group name of up to 300 characters')
-    return createProductivityContactGroup(accountId, name)
-  })
-  ipcMain.handle('productivity:contact-group-rename', (_event, groupId: unknown, name: unknown) => {
-    if (!validId(groupId) || !validGroupName(name)) throw new Error('Enter a group name of up to 300 characters')
-    return renameProductivityContactGroup(groupId, name)
-  })
-  ipcMain.handle('productivity:contact-group-delete', (_event, groupId: unknown) => {
-    if (!validId(groupId)) throw new Error('Choose a valid contact group')
-    return deleteProductivityContactGroup(groupId)
-  })
-  ipcMain.handle('productivity:contact-group-members', (_event, groupId: unknown, add: unknown, remove: unknown) => {
-    const ids = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 1_000 && value.every(validId)
-    if (!validId(groupId) || !ids(add) || !ids(remove) || add.length + remove.length === 0) throw new Error('Choose contacts to add or remove')
-    return updateProductivityContactGroupMembers(groupId, add, remove)
-  })
+  registerAppLockIpc(ipcMain, appLock)
+  registerFileAndNotificationIpc(ipcMain, context)
+  registerProductivityIpc(ipcMain, context)
   registerContactMerge(ipcMain, () => ({
     store: requireProductivityStore(),
     connector: (accountId, provider) => provider === 'exchange'
@@ -1805,388 +653,10 @@ function registerIpc() {
       : writableContactsConnector(accountId, provider as 'gmail' | 'microsoft'),
     log: (event, accountId, details) => diagnostic({ level: 'info', component: 'provider', event, accountId, details })
   }), validContact)
-  ipcMain.handle('app:update:status', () => updates?.status() ?? ({
-    phase: 'unsupported',
-    currentVersion: app.getVersion(),
-    message: 'The update service has not started.'
-  }))
-  ipcMain.handle('app:update:check', () => updates?.check() ?? Promise.reject(new Error('The update service has not started')))
-  ipcMain.handle('app:update:download', () => updates?.download() ?? Promise.reject(new Error('The update service has not started')))
-  ipcMain.handle('app:update:install', () => {
-    if (!updates) throw new Error('The update service has not started')
-    updates.install()
-  })
-  ipcMain.handle('window:minimize', (event) => BrowserWindow.fromWebContents(event.sender)?.minimize())
-  ipcMain.handle('window:maximize', (event) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (window?.isMaximized()) window.unmaximize()
-    else window?.maximize()
-  })
-  ipcMain.handle('window:close', (event) => BrowserWindow.fromWebContents(event.sender)?.close())
-  ipcMain.handle('window:is-maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
-  ipcMain.handle('window:open-message', (_event, input: unknown) => {
-    if (!validMessageWindowRequest(input)) throw new Error('Invalid message window request')
-    createMessageWindow(input)
-  })
-
-  ipcMain.handle('gmail:credentials:status', () => requireVault().status())
-  ipcMain.handle('mail:credentials:microsoft-status', () => requireVault().microsoftStatus())
-  ipcMain.handle('mail:credentials:microsoft-configure', (_event, clientId: string) => requireVault().configureMicrosoft(clientId))
-  ipcMain.handle('mail:providers:presets', () => PROVIDER_PRESETS)
-  ipcMain.handle('gmail:credentials:import', async () => {
-    const options: Electron.OpenDialogOptions = {
-      title: 'Import Google Desktop OAuth credentials',
-      filters: [{ name: 'Google OAuth JSON', extensions: ['json'] }],
-      properties: ['openFile']
-    }
-    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || !result.filePaths[0]) return requireVault().status()
-    return requireVault().importConfig(result.filePaths[0])
-  })
-  ipcMain.handle('mail:accounts:list', () => requireMailWorker().request<MailAccountSummary[]>({ type: 'accounts:list' }))
-  ipcMain.handle('mail:accounts:update', (_event, input: MailAccountSettingsInput) => {
-    if (!input || typeof input.accountId !== 'string' || typeof input.displayName !== 'string' || !input.displayName.trim() || input.displayName.length > 200) throw new Error('Enter a valid sender name')
-    if (!/^#[0-9a-f]{6}$/i.test(input.color)) throw new Error('Choose a valid account colour')
-    if (typeof input.signature !== 'string' || input.signature.length > 20_000) throw new Error('The signature is too long')
-    if (typeof input.syncEnabled !== 'boolean') throw new Error('Invalid account synchronization setting')
-    return (async () => {
-      if (!input.syncEnabled) await taskService?.stopAccount(input.accountId)
-      try {
-        const account = await requireMailWorker().request<MailAccountSummary>({ type: 'accounts:update', payload: { ...input, displayName: input.displayName.trim() } })
-        if (input.syncEnabled) taskService?.resumeAccount(input.accountId)
-        return account
-      } catch (error) {
-        if (!input.syncEnabled) taskService?.resumeAccount(input.accountId)
-        throw error
-      }
-    })()
-  })
-  ipcMain.handle('mail:accounts:verify', (_event, accountId: string) => {
-    if (typeof accountId !== 'string' || !accountId) throw new Error('Invalid account id')
-    return requireMailWorker().request({ type: 'accounts:verify', payload: { accountId } })
-  })
-  ipcMain.handle('mail:accounts:reconnect', async (_event, accountId: string) => {
-    const account = (await requireMailWorker().request<MailAccountSummary[]>({ type: 'accounts:list' })).find((item) => item.id === accountId)
-    if (!account) throw new Error('Account not found')
-    if (account.provider !== 'gmail' && account.provider !== 'microsoft') throw new Error('Update the app password or server credentials by reconnecting this IMAP account')
-    if (account.provider === 'gmail') await requireVault().authorize({ accountId: account.id, email: account.email })
-    else await requireVault().authorizeMicrosoft({ accountId: account.id, email: account.email })
-    await requireMailWorker().request({ type: 'accounts:verify', payload: { accountId } })
-    await requireMailWorker().request({ type: 'sync:start', payload: { accountId } })
-    taskService?.resumeAccount(accountId)
-  })
-  ipcMain.handle('mail:accounts:imap-settings', (_event, accountId: string): ImapServerSettings => {
-    if (accountProviders.get(accountId) === 'gmail' || accountProviders.get(accountId) === 'microsoft') throw new Error('This OAuth account does not use IMAP server settings')
-    return requireVault().imapSettings(accountId)
-  })
-  ipcMain.handle('mail:accounts:imap-update', async (_event, accountId: string, input: ImapServerSettingsUpdate): Promise<ImapServerSettings> => {
-    if (!input || typeof input !== 'object') throw new Error('Enter valid IMAP and SMTP server settings')
-    const current = requireVault().imapCredential(accountId)
-    if (input.password !== undefined && typeof input.password !== 'string') throw new Error('Enter a valid password')
-    const candidate = validateImapAccount({ ...current, ...input, password: input.password?.trim() || current.password })
-    await new ImapSmtpClient(candidate).verify()
-    requireVault().storeImap(accountId, candidate)
-    await requireMailWorker().request({ type: 'accounts:verify', payload: { accountId } })
-    await requireMailWorker().request({ type: 'sync:start', payload: { accountId } })
-    return requireVault().imapSettings(accountId)
-  })
-  ipcMain.handle('mail:accounts:connect', async () => {
-    const authorized = await requireVault().authorize()
-    const account: MailAccountSummary = {
-      id: authorized.accountId,
-      provider: 'gmail',
-      email: authorized.email,
-      displayName: authorized.email.split('@')[0],
-      color: accountColor(authorized.accountId),
-      status: 'connecting',
-      archived: false,
-      signature: '',
-      notifications: true,
-      syncEnabled: true
-    }
-    accountProviders.set(account.id, account.provider)
-    try {
-      await requireMailWorker().request({ type: 'accounts:upsert', payload: account })
-      await requireMailWorker().request({ type: 'sync:start', payload: { accountId: account.id } })
-      return account
-    } catch (error) {
-      accountProviders.delete(account.id)
-      await requireVault().remove(account.id)
-      throw error
-    }
-  })
-  ipcMain.handle('mail:accounts:connect-microsoft', async () => {
-    const authorized = await requireVault().authorizeMicrosoft()
-    const account: MailAccountSummary = {
-      id: authorized.accountId,
-      provider: 'microsoft',
-      email: authorized.email,
-      displayName: authorized.displayName,
-      color: accountColor(authorized.accountId),
-      status: 'connecting',
-      archived: false,
-      signature: '',
-      notifications: true,
-      syncEnabled: true
-    }
-    accountProviders.set(account.id, account.provider)
-    try {
-      await requireMailWorker().request({ type: 'accounts:upsert', payload: account })
-      await requireMailWorker().request({ type: 'accounts:verify', payload: { accountId: account.id } })
-      await requireMailWorker().request({ type: 'sync:start', payload: { accountId: account.id } })
-      return account
-    } catch (error) {
-      accountProviders.delete(account.id)
-      await requireVault().remove(account.id)
-      await requireMailWorker().request({ type: 'accounts:disconnect', payload: { accountId: account.id, mode: 'delete' } })
-      throw error
-    }
-  })
-  ipcMain.handle('mail:accounts:connect-imap', async (_event, rawInput: ImapAccountInput) => {
-    const input = validateImapAccount(rawInput)
-    await new ImapSmtpClient(input).verify()
-    const accountId = createHash('sha256').update(`${input.provider}:${input.email}:${input.username}:${input.imapHost}`).digest('hex').slice(0, 24)
-    const account: MailAccountSummary = {
-      id: accountId,
-      provider: input.provider,
-      email: input.email,
-      displayName: input.displayName?.trim() || input.email.split('@')[0],
-      color: accountColor(accountId),
-      status: 'connecting',
-      archived: false,
-      signature: '',
-      notifications: true,
-      syncEnabled: true
-    }
-    requireVault().storeImap(accountId, input)
-    accountProviders.set(account.id, account.provider)
-    try {
-      await requireMailWorker().request({ type: 'accounts:upsert', payload: account })
-      await requireMailWorker().request({ type: 'sync:start', payload: { accountId } })
-      return account
-    } catch (error) {
-      accountProviders.delete(account.id)
-      await requireVault().remove(account.id)
-      await requireMailWorker().request({ type: 'accounts:disconnect', payload: { accountId, mode: 'delete' } })
-      throw error
-    }
-  })
-  ipcMain.handle('mail:accounts:disconnect', async (_event, accountId: string, mode: 'archive' | 'delete') => {
-    if (typeof accountId !== 'string' || !accountId || !['archive', 'delete'].includes(mode)) throw new Error('Invalid account disconnect request')
-    await taskService?.stopAccount(accountId)
-    await requireVault().remove(accountId)
-    await requireMailWorker().request({ type: 'accounts:disconnect', payload: { accountId, mode } })
-    requireProductivityStore().removeAccount(accountId)
-    if (exchangeService?.hasAccount(accountId)) { exchangeService.removeAccount(accountId); exchangeIpc?.broadcast() }
-    directoryService?.removeAccount(accountId)
-    serverNotes?.removeAccount(accountId)
-    if (mode === 'delete') invitationStore?.removeAccount(accountId)
-    accountProviders.delete(accountId)
-    if (mode === 'delete') await taskService?.removeAccount(accountId)
-    else await taskService?.accountChanged()
-  })
-  ipcMain.handle('mail:labels:list', (_event, accountIds?: string[]) =>
-    requireMailWorker().request<MailLabel[]>({ type: 'labels:list', payload: { accountIds } }))
-  ipcMain.handle('mail:recipients:suggest', (_event, query: string, accountIds?: string[]) =>
-    requireMailWorker().request<MailRecipientSuggestion[]>({ type: 'recipients:suggest', payload: { query: typeof query === 'string' ? query.slice(0, 200) : '', accountIds } }))
-  ipcMain.handle('mail:threads:list', (_event, query: MailQuery) =>
-    requireMailWorker().request<MailPage>({ type: 'mail:list', payload: query }))
-  ipcMain.handle('mail:folders:unread-counts', (_event, accountIds?: string[]) =>
-    requireMailWorker().request<MailFolderUnreadCounts>({ type: 'mail:unread-counts', payload: { accountIds } }))
-  ipcMain.handle('mail:accounts:unread-counts', () =>
-    requireMailWorker().request<MailAccountUnreadCounts>({ type: 'mail:account-unread-counts' }))
-  ipcMain.handle('mail:threads:get', async (_event, accountId: string, threadId: string, allowRemoteImages?: boolean) => {
-    const thread = await requireMailWorker().request<MailThreadDetail>({ type: 'mail:thread', payload: { accountId, threadId, allowRemoteImages } })
-    return { ...thread, messages: thread.messages.map((message) => ({ ...message, local: messageLocalStore?.get({ accountId, messageId: message.id }) })) }
-  })
-  ipcMain.handle('mail:message:source', (_event, accountId: string, messageId: string) =>
-    requireMailWorker().request<MailMessageSource>({ type: 'mail:source', payload: { accountId, messageId } }))
-  // The receipt policy is read here, never trusted from the renderer.
-  ipcMain.handle('mail:receipts:inspect', (_event, accountId: string, messageId: string) => {
-    if (typeof accountId !== 'string' || !accountId || accountId.length > 200 || typeof messageId !== 'string' || !messageId || messageId.length > 500) throw new Error('Choose a valid message')
-    return requireMailWorker().request<MailReceiptInfo>({ type: 'receipts:inspect', payload: { accountId, messageId, policy: normalizeReadReceiptPolicy(loadPreferences().settings.readReceiptPolicy) } })
-  })
-  ipcMain.handle('mail:receipts:respond', (_event, accountId: string, messageId: string, decision: 'send' | 'decline') => {
-    if (typeof accountId !== 'string' || !accountId || accountId.length > 200 || typeof messageId !== 'string' || !messageId || messageId.length > 500 || (decision !== 'send' && decision !== 'decline')) throw new Error('Choose a valid read receipt response')
-    return requireMailWorker().request<MailReceiptInfo>({ type: 'receipts:respond', payload: { accountId, messageId, decision, policy: normalizeReadReceiptPolicy(loadPreferences().settings.readReceiptPolicy) } })
-  })
-  ipcMain.handle('mail:actions:apply', (_event, input: ApplyMailActionInput) =>
-    requireMailWorker().request<PendingOperation>({ type: 'mail:action', payload: input }))
-  ipcMain.handle('mail:actions:undo', (_event, operationId: string) =>
-    requireMailWorker().request<boolean>({ type: 'mail:undo', payload: { operationId } }))
-  ipcMain.handle('mail:snooze', (_event, accountId: string, threadIds: string[], until: string) => {
-    if (typeof accountId !== 'string' || !accountId || accountId.length > 200 || !Array.isArray(threadIds) || !threadIds.length || threadIds.length > 500 || threadIds.some((id) => typeof id !== 'string' || !id || id.length > 500)) throw new Error('Choose valid conversations to snooze')
-    return requireMailWorker().request<MailSnooze[]>({ type: 'mail:snooze', payload: { accountId, threadIds, until: validateFutureDate(until, 'Reminder time') } })
-  })
-  ipcMain.handle('mail:unsnooze', (_event, accountId: string, threadIds: string[]) => {
-    if (typeof accountId !== 'string' || !accountId || !Array.isArray(threadIds) || !threadIds.length || threadIds.some((id) => typeof id !== 'string' || !id)) throw new Error('Choose valid conversations to restore')
-    return requireMailWorker().request<boolean>({ type: 'mail:unsnooze', payload: { accountId, threadIds } })
-  })
-  ipcMain.handle('mail:reply-watches:list', (_event, accountIds?: string[]) =>
-    requireMailWorker().request<MailReplyWatch[]>({ type: 'reply-watches:list', payload: { accountIds: Array.isArray(accountIds) ? accountIds.filter((id) => typeof id === 'string').slice(0, 100) : undefined } }))
-  ipcMain.handle('mail:reply-watches:create', (_event, input: MailReplyWatchInput) => {
-    const valid = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 500
-    if (!input || !valid(input.accountId) || (valid(input.draftId) === valid(input.messageId))) throw new Error('Choose a sent or outgoing message to watch')
-    return requireMailWorker().request<MailReplyWatch>({ type: 'reply-watches:create', payload: {
-      accountId: input.accountId,
-      ...(input.draftId ? { draftId: input.draftId } : { messageId: input.messageId }),
-      deadlineAt: input.deadlineAt ? validateFutureDate(input.deadlineAt, 'Reply deadline') : undefined
-    } })
-  })
-  ipcMain.handle('mail:reply-watches:cancel', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid reply watch')
-    return requireMailWorker().request<boolean>({ type: 'reply-watches:cancel', payload: { id } })
-  })
-  ipcMain.handle('mail:drafts:save', (_event, input: MailDraftInput) =>
-    requireMailWorker().request({ type: 'drafts:save', payload: validateDraft(input) }))
-  // Sign/Encrypt drafts are checked before queuing; delivery checks again and never falls back to plaintext.
-  ipcMain.handle('mail:drafts:send', (_event, input: MailDraftInput) => {
-    const draft = validateDraft(input, true)
-    return assertOpenPgpSendable(requireOpenPgp(), requireMailWorker(), draft)
-      .then(() => assertSmimeSendable(requireSmime(), requireMailWorker(), draft))
-      .then(() => requireMailWorker().request({ type: 'drafts:send', payload: draft }))
-  })
-  ipcMain.handle('mail:drafts:schedule', (_event, input: MailDraftInput, deliveryAt: string) => {
-    const draft = validateDraft(input, true)
-    const at = validateFutureDate(deliveryAt, 'Scheduled send time')
-    return assertOpenPgpSendable(requireOpenPgp(), requireMailWorker(), draft)
-      .then(() => assertSmimeSendable(requireSmime(), requireMailWorker(), draft))
-      .then(() => requireMailWorker().request({ type: 'drafts:schedule', payload: { input: draft, deliveryAt: at } }))
-  })
-  ipcMain.handle('mail:drafts:cancel-send', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid queued message id')
-    return requireMailWorker().request<MailDraftResult>({ type: 'drafts:cancel-send', payload: { id } })
-  })
-  ipcMain.handle('mail:drafts:list', async (_event, accountIds?: string[]) => {
-    const drafts = await requireMailWorker().request<MailDraftRecord[]>({ type: 'drafts:list', payload: { accountIds } })
-    for (const draft of drafts) for (const path of draft.attachmentPaths) approvedAttachmentPaths.add(path)
-    return drafts
-  })
-  ipcMain.handle('mail:drafts:get', async (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid draft id')
-    const draft = await requireMailWorker().request<MailDraftRecord | undefined>({ type: 'drafts:get', payload: { id } })
-    if (draft) for (const path of draft.attachmentPaths) approvedAttachmentPaths.add(path)
-    return draft
-  })
-  ipcMain.handle('mail:drafts:delete', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid draft id')
-    return requireMailWorker().request<MailDraftResult>({ type: 'drafts:delete', payload: { id } })
-  })
-  ipcMain.handle('mail:drafts:stage-message-attachments', async (_event, draftId: string, accountId: string, messageId: string) => {
-    if (![draftId, accountId, messageId].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 500)) throw new Error('Invalid attachment staging request')
-    const files = await requireMailWorker().request<MailDraftAttachmentFile[]>({ type: 'drafts:stage-message-attachments', payload: { draftId, accountId, messageId } })
-    for (const file of files) approvedAttachmentPaths.add(file.path)
-    return files
-  })
-  ipcMain.handle('mail:folders:create', (_event, input: CreateMailFolderInput) =>
-    requireMailWorker().request<MailFolderMutationResult>({ type: 'folders:create', payload: validateCreateFolder(input) }))
-  ipcMain.handle('mail:folders:update', (_event, input: UpdateMailFolderInput) =>
-    requireMailWorker().request<MailFolderMutationResult>({ type: 'folders:update', payload: validateUpdateFolder(input) }))
-  ipcMain.handle('mail:folders:delete', (_event, input: DeleteMailFolderInput) =>
-    requireMailWorker().request<MailFolderMutationResult>({ type: 'folders:delete', payload: validateDeleteFolder(input) }))
-  ipcMain.handle('mail:folders:delete-preview', (_event, accountId: string, labelId: string) =>
-    requireMailWorker().request<MailFolderDeletePreview>({ type: 'folders:delete-preview', payload: validateFolderReference(accountId, labelId) }))
-  registerMailFolderPreferenceHandlers(ipcMain, (command) => requireMailWorker().request(command))
-  ipcMain.handle('mail:rules:list', (_event, accountIds?: string[]) =>
-    requireMailWorker().request<MailRule[]>({ type: 'rules:list', payload: { accountIds } }))
-  registerMailRuleHandlers(ipcMain, {
-    request: (command) => requireMailWorker().request(command),
-    provider: (accountId) => accountProviders.get(accountId),
-    accessToken: async (accountId, provider) => {
-      const credential = await requireVault().credential(accountId, provider)
-      if (credential.type !== 'oauth') throw new Error('This account has no server rules')
-      return credential.accessToken
-    },
-    access: (accountId, provider) => requireVault().mailSettingsAccess(accountId, provider, 'server-rules'),
-    diagnostic: (event, accountId, details) => diagnostic({ level: 'info', component: 'provider', event, accountId, details })
-  })
-  ipcMain.handle('mail:rules:delete', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid rule id')
-    return requireMailWorker().request({ type: 'rules:delete', payload: { id } })
-  })
-  ipcMain.handle('mail:rules:run', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 200) throw new Error('Invalid rule id')
-    return requireMailWorker().request<MailRuleRunResult>({ type: 'rules:run', payload: { id } })
-  })
-  ipcMain.handle('mail:saved-searches:list', () =>
-    requireMailWorker().request<MailSavedSearch[]>({ type: 'saved-searches:list' }))
-  ipcMain.handle('mail:saved-searches:save', (_event, input: MailSavedSearchInput) =>
-    requireMailWorker().request<MailSavedSearch>({ type: 'saved-searches:save', payload: validateMailSavedSearch(input) }))
-  ipcMain.handle('mail:saved-searches:delete', (_event, id: string) => {
-    if (typeof id !== 'string' || !id || id.length > 500) throw new Error('Invalid saved search id')
-    return requireMailWorker().request({ type: 'saved-searches:delete', payload: { id } })
-  })
-  const quickActionId = (id: unknown) => {
-    if (typeof id !== 'string' || !id || id.length > 500) throw new Error('Invalid quick action id')
-    return id
-  }
-  ipcMain.handle('mail:quick-actions:list', () =>
-    requireMailWorker().request<MailQuickAction[]>({ type: 'quick-actions:list' }))
-  ipcMain.handle('mail:quick-actions:save', (_event, input: unknown) =>
-    requireMailWorker().request<MailQuickAction>({ type: 'quick-actions:save', payload: validateMailQuickAction(input) }))
-  ipcMain.handle('mail:quick-actions:delete', (_event, id: unknown) =>
-    requireMailWorker().request({ type: 'quick-actions:delete', payload: { id: quickActionId(id) } }))
-  ipcMain.handle('mail:quick-actions:run', (_event, id: unknown, targets: unknown) =>
-    requireMailWorker().request<MailQuickActionRunResult>({ type: 'quick-actions:run', payload: { id: quickActionId(id), targets: validateMailQuickActionTargets(targets) } }))
-  ipcMain.handle('mail:sync:start', (_event, accountId?: string) =>
-    requireMailWorker().request({ type: 'sync:start', payload: { accountId } }))
-  ipcMain.handle('mail:sync:pause', (_event, accountId: string) =>
-    requireMailWorker().request({ type: 'sync:pause', payload: { accountId } }))
-  ipcMain.handle('mail:sync:resume', (_event, accountId: string) =>
-    requireMailWorker().request({ type: 'sync:resume', payload: { accountId } }))
-  ipcMain.handle('mail:sync:rebuild', (_event, accountId: string) =>
-    requireMailWorker().request({ type: 'sync:rebuild', payload: { accountId } }))
-  ipcMain.handle('mail:sync:progress', () =>
-    requireMailWorker().request<SyncProgress[]>({ type: 'sync:progress' }))
-  ipcMain.handle('mail:storage', () =>
-    requireMailWorker().request<MailStorageStats>({ type: 'storage:stats' }))
-  ipcMain.handle('mail:diagnostics:health', () =>
-    requireMailWorker().request<MailDiagnosticHealth>({ type: 'diagnostics:health' }))
-  ipcMain.handle('mail:diagnostics:export', async (event) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
-    const result = owner
-      ? await dialog.showSaveDialog(owner, { title: 'Export Aerio diagnostics', defaultPath: `aerio-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
-      : await dialog.showSaveDialog({ title: 'Export Aerio diagnostics', defaultPath: `aerio-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
-    if (result.canceled || !result.filePath) return {}
-    const health = await requireMailWorker().request<MailDiagnosticHealth>({ type: 'diagnostics:health' })
-    diagnostics?.exportBundle(result.filePath, {
-      appVersion: app.getVersion(),
-      electronVersion: process.versions.electron,
-      nodeVersion: process.versions.node,
-      operatingSystem: `${platform()} ${release()} ${arch()}`,
-      packaged: app.isPackaged
-    }, health)
-    diagnostic({ level: 'info', component: 'app', event: 'diagnostics-exported' })
-    return { savedPath: result.filePath }
-  })
-  ipcMain.handle('mail:network', (_event, online: boolean) => {
-    if (typeof online !== 'boolean') throw new Error('Invalid network state')
-    taskNetworkOnline = online
-    if (online) void taskService?.flush().catch(() => {})
-    if (online) void davIpc?.flushNow()
-    if (online) void exchangeIpc?.flushNow()
-    chatRuntime?.networkChanged()
-    return requireMailWorker().request({ type: 'network', payload: { online } })
-  })
-  ipcMain.handle('mail:attachments:list', (_event, query: unknown) =>
-    requireMailWorker().request<MailAttachmentPage>({ type: 'attachments:list', payload: normalizeAttachmentQuery(query) }))
-  ipcMain.handle('mail:contact-history:messages', (_event, query: unknown) =>
-    requireMailWorker().request<MailContactHistoryPage>({ type: 'contacts:history', payload: normalizeContactHistoryQuery(query) }))
-  ipcMain.handle('mail:attachment:open', async (_event, accountId: string, messageId: string, attachmentId: string, filename: string) => {
-    const directory = join(tmpdir(), 'aerio-attachments')
-    mkdirSync(directory, { recursive: true })
-    const targetPath = join(directory, `${crypto.randomUUID()}-${safeFilename(filename)}`)
-    await requireMailWorker().request({ type: 'attachment:extract', payload: { accountId, messageId, attachmentId, targetPath } })
-    const error = await shell.openPath(targetPath)
-    return error ? { error } : {}
-  })
-  ipcMain.handle('mail:attachment:save', async (_event, accountId: string, messageId: string, attachmentId: string, filename: string) => {
-    const options: Electron.SaveDialogOptions = { title: 'Save attachment', defaultPath: safeFilename(filename) }
-    const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
-    if (result.canceled || !result.filePath) return {}
-    await requireMailWorker().request({ type: 'attachment:extract', payload: { accountId, messageId, attachmentId, targetPath: result.filePath } })
-    return { savedPath: result.filePath }
-  })
+  registerUpdateIpc(ipcMain, context)
+  registerWindowIpc(ipcMain, windows)
+  registerMailAccountIpc(ipcMain, context)
+  registerMailIpc(ipcMain, context)
 }
 
 if (hasSingleInstanceLock) app.on('second-instance', () => {
@@ -2194,7 +664,7 @@ if (hasSingleInstanceLock) app.on('second-instance', () => {
 })
 
 if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async () => {
-  try { networkProxyRuntime = await initializeNetworkProxy(() => applicationLocked) }
+  try { networkProxyRuntime = await initializeNetworkProxy(() => appLock.locked) }
   catch (error) {
     dialog.showErrorBox('Network proxy unavailable', error instanceof Error ? error.message : 'Proxy settings could not be applied. No direct fallback was used.')
     app.quit()
@@ -2211,6 +681,9 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
   } catch (error) {
     diagnostic({ level: 'error', component: 'app', event: 'profile-restore-failed', message: error instanceof Error ? error.message : String(error) })
   }
+  // Attachments opened in an earlier session are not kept; anything left from a crash goes after a day.
+  clearTemporaryFiles(mailAttachmentTempDirectory(), 24 * 60 * 60 * 1_000)
+  clearTemporaryFiles(taskAttachmentTempDirectory(), 24 * 60 * 60 * 1_000)
   await initializePreferencesDatabase()
   await initializeMail()
   productivityStore = new ProductivityStore(join(app.getPath('userData'), 'productivity.sqlite'))
@@ -2222,7 +695,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     storage: safeStorage,
     builtIn: builtInMeetingHostClients,
     openExternal: (url) => shell.openExternal(url),
-    isLocked: () => applicationLocked,
+    isLocked: () => appLock.locked,
     log: (event, details) => diagnostic({ level: 'info', component: 'provider', event, details })
   })
   taskService =new TaskService(new TaskStore(join(app.getPath('userData'), 'provider-tasks.sqlite')), {
@@ -2234,7 +707,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
       ? new GoogleTasksConnector(id, () => requireVault().accessToken(id), requireVault().hasGoogleTasksAccess(id, true))
       : new MicrosoftTasksConnector(id, () => requireVault().microsoftAccessToken(id), requireVault().hasMicrosoftTasksAccess(id, true)),
     online: () => taskNetworkOnline && net.isOnline(),
-    changed: (snapshot) => { BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('tasks:changed', snapshot)); taskExtras?.connectedChanged() }
+    changed: (snapshot) => { broadcast('tasks:changed', snapshot); taskExtras?.connectedChanged() }
   })
   taskExtras = registerTaskExtras({
     ipcMain,
@@ -2247,7 +720,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     chooseFiles: async (event, title) => {
       const owner = BrowserWindow.fromWebContents(event.sender)
       const options: Electron.OpenDialogOptions = { title, properties: ['openFile', 'multiSelections'] }
-      const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+      const result = await showOpenDialog(owner, options)
       return result.canceled ? [] : result.filePaths
     },
     openPath: (path) => shell.openPath(path),
@@ -2257,7 +730,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
       notification.on('click', () => openMainWindow())
       notification.show()
     },
-    broadcast: (channel, payload) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send(channel, payload))
+    broadcast
   })
   calendarWeather = new CalendarWeatherService(join(app.getPath('userData'), 'calendar-weather.sqlite'))
   registerCalendarWeather({ ipc: ipcMain, service: calendarWeather, locked: () => appLockStatus().locked })
@@ -2283,13 +756,13 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     openFile: async (event) => {
       const owner = BrowserWindow.fromWebContents(event.sender)
       const options: Electron.OpenDialogOptions = { title: 'Import tasks', filters: [{ name: 'iCalendar tasks', extensions: ['ics', 'ical', 'icalendar', 'vcs'] }], properties: ['openFile'] }
-      const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+      const result = await showOpenDialog(owner, options)
       return result.canceled ? undefined : result.filePaths[0]
     },
     saveFile: async (event, defaultName) => {
       const owner = BrowserWindow.fromWebContents(event.sender)
       const options: Electron.SaveDialogOptions = { title: 'Export tasks', defaultPath: defaultName, filters: [{ name: 'iCalendar', extensions: ['ics'] }] }
-      const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+      const result = await showSaveDialog(owner, options)
       return result.canceled ? undefined : result.filePath
     },
     diagnostic: (event, details) => diagnostic({ level: 'info', component: 'provider', event, details })
@@ -2303,7 +776,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     isLocked: () => appLockStatus().locked,
     notificationsEnabled: () => Boolean(loadPreferences().settings.notifications),
     online: () => taskNetworkOnline && net.isOnline(),
-    mainWindow: () => mainWindow,
+    mainWindow: () => windows.mainWindow,
     openMainWindow: () => openMainWindow(),
     iconPath,
     quietNotifications: hideTestWindows,
@@ -2345,7 +818,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
         .then(() => requireMailWorker().request<MailDraftResult>({ type: 'drafts:send', payload: draft }))
     },
     openMessage: (input) => createMessageWindow(input),
-    changed: (status) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('mcp:changed', status)),
+    changed: (status) => broadcast('mcp:changed', status),
     diagnostic: (level, event, details, message) => diagnostic({ level, component: 'app', event, details, message })
   })
   if (process.platform === 'darwin') {
@@ -2374,7 +847,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     appVersion: app.getVersion(),
     defaultDirectory: join(app.getPath('documents'), 'Aerio Backups'),
     layout: PROFILE_BACKUP_LAYOUT,
-    isLocked: () => applicationLocked,
+    isLocked: () => appLock.locked,
     relaunch: () => { app.relaunch(); app.quit() },
     log: (event, details, error) => diagnostic({ level: error ? 'error' : 'info', component: 'app', event, details, message: error === undefined ? undefined : error instanceof Error ? error.message : String(error) })
   })
@@ -2422,7 +895,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
       local: () => requireProductivityStore().localSnapshot(),
       saveLocal: (snapshot) => {
         requireProductivityStore().saveLocal(snapshot)
-        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('productivity:changed', { local: snapshot })
+        broadcast('productivity:changed', { local: snapshot })
       }
     },
     changed: (kind) => {
@@ -2504,7 +977,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     accountColor,
     accountAdded: (account) => accountProviders.set(account.id, account.provider),
     accountRemoved: (accountId) => accountProviders.delete(accountId),
-    broadcast: (snapshot) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('exchange:changed', snapshot)),
+    broadcast: (snapshot) => broadcast('exchange:changed', snapshot),
     productivityChanged: broadcastProductivity
   })
   directoryStore = new DirectoryStore(join(app.getPath('userData'), 'directory.sqlite'))
@@ -2521,7 +994,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
       else await requireVault().authorizeMicrosoft(expected, { additionalScopes: scopes })
     },
     online: () => taskNetworkOnline && net.isOnline(),
-    changed: (snapshot) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('directory:changed', snapshot)),
+    changed: (snapshot) => broadcast('directory:changed', snapshot),
     diagnostic: (record) => diagnostic({ ...record, component: 'provider' })
   })
   directoryService = directory
@@ -2534,14 +1007,14 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     localSnapshot: () => requireProductivityStore().localSnapshot(),
     saveLocal: (snapshot) => {
       requireProductivityStore().saveLocal(snapshot)
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send('productivity:changed', { local: snapshot })
+      broadcast('productivity:changed', { local: snapshot })
     },
-    online: () => taskNetworkOnline && net.isOnline(), isLocked: () => applicationLocked,
-    broadcast: (snapshot) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('server-notes:changed', snapshot)),
+    online: () => taskNetworkOnline && net.isOnline(), isLocked: () => appLock.locked,
+    broadcast: (snapshot) => broadcast('server-notes:changed', snapshot),
     chooseVNoteFile: async (event) => {
       const owner = BrowserWindow.fromWebContents(event.sender)
       const dialogOptions: Electron.OpenDialogOptions = { title: 'Import vNote file', filters: [{ name: 'vNote files', extensions: ['vnt'] }, { name: 'All files', extensions: ['*'] }], properties: ['openFile'] }
-      const result = owner ? await dialog.showOpenDialog(owner, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
+      const result = await showOpenDialog(owner, dialogOptions)
       return result.canceled ? undefined : result.filePaths[0]
     },
     diagnostic: (record) => diagnostic({ ...record, component: 'provider' })
@@ -2553,7 +1026,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
   void taskService.poll().catch(() => {})
   if (!hideTestWindows) createTray()
   updates = new UpdateManager(
-    (status) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('app:update:status-changed', status)),
+    (status) => broadcast('app:update:status-changed', status),
     (event, message, details) => diagnostic({
       level: event.endsWith('error') ? 'error' : 'info',
       component: 'app',
@@ -2565,14 +1038,14 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
   updates.start()
 
   app.on('activate', () => {
-    if (!mainWindow) createWindow()
-    else if (!hideTestWindows) mainWindow.show()
+    if (!windows.mainWindow) createWindow()
+    else if (!hideTestWindows) windows.mainWindow.show()
   })
 })
 
-app.on('before-quit', () => {
+function releaseServices() {
   mailNotificationService?.clear()
-  quitting = true
+  windows.markQuitting()
   stopTrayMonitor()
   if (taskPolling) clearInterval(taskPolling)
   unifiedViewsStore?.close()
@@ -2610,12 +1083,28 @@ app.on('before-quit', () => {
   messageLocalStore?.close()
   mailTemplateStore?.close()
   diagnostic({ level: 'info', component: 'app', event: 'shutdown' })
-  void mailWorker?.close()
+}
+
+// The first quit request releases the services and is held until the mail worker has flushed and its thread
+// has exited (see quit-coordinator.ts). The preferences database stays open until `will-quit`, because
+// closing windows still read the close-to-tray setting.
+const quitCoordinator = createQuitCoordinator({
+  release: releaseServices,
+  closeWorker: () => mailWorker?.close(),
+  quit: () => app.quit(),
+  timeoutMs: MAIL_WORKER_QUIT_TIMEOUT_MS
 })
+app.on('before-quit', (event) => quitCoordinator.beforeQuit(event))
+// electron-updater announces an install this way on every platform; that quit is never held back.
+autoUpdater.on('before-quit-for-update', () => quitCoordinator.updateInstalling())
 
 app.on('will-quit', () => {
-  database?.close()
-  database = null
+  preferencesStore.close()
+  // Only the application instance owns these; the `--mcp` bridge process must leave them alone.
+  if (hasSingleInstanceLock) {
+    clearTemporaryFiles(mailAttachmentTempDirectory())
+    clearTemporaryFiles(taskAttachmentTempDirectory())
+  }
 })
 
 process.on('unhandledRejection', (error) => diagnostic({ level: 'error', component: 'app', event: 'unhandled-rejection', message: error instanceof Error ? error.message : String(error) }))

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi, type Mock } from 'vitest'
 import { basename, dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const mocks = vi.hoisted(() => {
   // Native Electron objects are mocked: exercise the production window,
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => {
   let workerFailure: Error | undefined
   let dialogOpenResult: any = { canceled: true, filePaths: [] }
   let dialogSaveResult: any = { canceled: true }
+  let dialogMessageResult: any = { response: 1 }
   let storeSnapshot: any = { calendars: [], events: [], contacts: [], sync: [] }
   let statResult: any = { size: 12, isFile: () => true }
   let readResult: string | Buffer | Error = new Error('missing')
@@ -38,6 +40,8 @@ const mocks = vi.hoisted(() => {
     on = vi.fn((event: string, handler: (...args: any[]) => any) => { this.handlers.set(event, handler) })
     once = vi.fn((event: string, handler: (...args: any[]) => any) => { this.onceHandlers.set(event, handler) })
     getURL = vi.fn(() => 'file:///aerio/index.html')
+    // The IPC guard trusts only the top-level frame showing the page this window was sent to.
+    mainFrame = { url: 'about:blank', parent: null, frameTreeNodeId: 1 }
     capturePage = vi.fn(async () => ({ toPNG: () => Buffer.from('capture') }))
   }
 
@@ -55,8 +59,8 @@ const mocks = vi.hoisted(() => {
     constructor(public options: any) { windows.push(this) }
     on = vi.fn((event: string, handler: (...args: any[]) => any) => { this.handlers.set(event, handler); return this })
     once = vi.fn((event: string, handler: (...args: any[]) => any) => { this.onceHandlers.set(event, handler); return this })
-    loadFile = vi.fn(async () => undefined)
-    loadURL = vi.fn(async () => undefined)
+    loadFile = vi.fn(async (path: string) => { this.webContents.mainFrame.url = `file://${path.startsWith('/') ? '' : '/'}${path.replaceAll('\\', '/')}` })
+    loadURL = vi.fn(async (url: string) => { this.webContents.mainFrame.url = url })
     isDestroyed = vi.fn(() => this.destroyed)
     isMinimized = vi.fn(() => this.minimized)
     isMaximized = vi.fn(() => this.maximized)
@@ -97,7 +101,8 @@ const mocks = vi.hoisted(() => {
     hasMicrosoftContactsWriteAccess: vi.fn(() => true),
     remove: vi.fn(async () => undefined), imapSettings: vi.fn(() => ({ imapHost: 'imap.example.test' })),
     imapCredential: vi.fn(() => ({ provider: 'imap', email: 'imap@example.test', username: 'imap@example.test', password: 'old' })),
-    storeImap: vi.fn()
+    storeImap: vi.fn(),
+    unreadable: false, discardUnreadable: vi.fn((): string | undefined => undefined)
   }
   const worker = {
     request: vi.fn(async (command: any): Promise<any> => {
@@ -115,8 +120,10 @@ const mocks = vi.hoisted(() => {
     close: vi.fn(async () => undefined)
   }
   let workerEvent: ((event: any) => void) | undefined
-  const MailWorkerClient = vi.fn(function (_path: string, _credential: any, event: (value: any) => void) {
+  let workerLifecycle: ((event: any) => void) | undefined
+  const MailWorkerClient = vi.fn(function (_path: string, _credential: any, event: (value: any) => void, _openPgp?: unknown, options?: { onLifecycle?: (event: any) => void }) {
     workerEvent = event
+    workerLifecycle = options?.onLifecycle
     return worker
   })
 
@@ -181,7 +188,10 @@ const mocks = vi.hoisted(() => {
     vault, worker, openPgp: { lock: vi.fn(), protect: vi.fn() }, assertOpenPgpSendable: vi.fn(async () => undefined), smime: { lock: vi.fn(), protect: vi.fn() }, assertSmimeSendable: vi.fn(async () => undefined), MailWorkerClient, store, google, microsoft, updateManager, taskService, diagnosticLogger, imapClient, image,
     get accounts() { return accounts }, set accounts(value: any[]) { accounts = value },
     failWorker(error: Error) { workerFailure = error }, emitWorker(event: any) { workerEvent?.(event) },
+    emitWorkerLifecycle(event: any) { if (!workerLifecycle) throw new Error('The mail worker client was created without onLifecycle'); workerLifecycle(event) },
     setOpenResult(value: any) { dialogOpenResult = value }, setSaveResult(value: any) { dialogSaveResult = value },
+    setMessageResult(value: any) { dialogMessageResult = value },
+    autoUpdaterHandlers: new Map<string, (...args: any[]) => any>(),
     setStoreSnapshot(value: any) { storeSnapshot = value },
     setStatResult(value: any) { statResult = value },
     setReadResult(value: string | Buffer | Error) { readResult = value },
@@ -195,7 +205,8 @@ const mocks = vi.hoisted(() => {
     },
     ipcMain: { handle: vi.fn((channel: string, handler: (...args: any[]) => any) => ipcHandlers.set(channel, handler)) },
     dialog: {
-      showErrorBox: vi.fn(), showOpenDialog: vi.fn(async () => dialogOpenResult), showSaveDialog: vi.fn(async () => dialogSaveResult)
+      showErrorBox: vi.fn(), showOpenDialog: vi.fn(async () => dialogOpenResult), showSaveDialog: vi.fn(async () => dialogSaveResult),
+      showMessageBox: vi.fn(async (..._args: any[]) => dialogMessageResult)
     },
     protocol: {
       registerSchemesAsPrivileged: vi.fn(),
@@ -220,6 +231,7 @@ const mocks = vi.hoisted(() => {
     },
     fs: {
       existsSync: vi.fn((path: string) => typeof existsResult === 'function' ? existsResult(path) : existsResult), mkdirSync: vi.fn(), renameSync: vi.fn(),
+      readdirSync: vi.fn((_path: string): string[] => []), lstatSync: vi.fn((_path: string) => ({ mtimeMs: Date.now() })), rmSync: vi.fn(),
       copyFileSync: vi.fn(), unlinkSync: vi.fn(),
       readFileSync: vi.fn(() => { if (readResult instanceof Error) throw readResult; return readResult }),
       statSync: vi.fn(() => { if (statResult instanceof Error) throw statResult; return statResult }), writeFileSync: vi.fn()
@@ -231,6 +243,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('electron', () => ({
+  autoUpdater: { on: vi.fn((event: string, handler: (...args: any[]) => any) => { mocks.autoUpdaterHandlers.set(event, handler) }) },
   app: mocks.app, BrowserWindow: mocks.FakeBrowserWindow, dialog: mocks.dialog, ipcMain: mocks.ipcMain,
   Menu: mocks.Menu, nativeImage: mocks.nativeImage, net: mocks.net, Notification: mocks.Notification,
   protocol: mocks.protocol, shell: mocks.shell, Tray: mocks.Tray,
@@ -320,11 +333,19 @@ vi.mock('./mail/compose/template-store', () => ({
   parseMailTemplateBackup: (value: any) => value?.format === 'aerio-mail-templates' ? value : undefined
 }))
 
-const event = () => ({ sender: mocks.windows[0]?.webContents ?? {} })
+const event = () => {
+  const sender = mocks.windows[0]?.webContents ?? {}
+  return { sender, senderFrame: sender.mainFrame }
+}
 const invoke = (channel: string, ...args: any[]) => {
   const handler = mocks.ipcHandlers.get(channel)
   if (!handler) throw new Error(`Missing IPC handler: ${channel}`)
   return handler(event(), ...args)
+}
+// A trusted renderer whose BrowserWindow can no longer be resolved, to reach the ownerless dialog paths.
+const invokeOwnerless = (channel: string, ...args: any[]) => {
+  mocks.FakeBrowserWindow.fromWebContents.mockReturnValueOnce(undefined)
+  return invoke(channel, ...args)
 }
 
 describe('Electron main process', { concurrent: false }, () => {
@@ -355,6 +376,10 @@ describe('Electron main process', { concurrent: false }, () => {
     expect(mocks.windows[0].options.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
     expect(mocks.protocolHandlers.has('aerio-image')).toBe(true)
     expect(await invoke('preferences:load')).toMatchObject({ schemaVersion: 1, settings: { theme: 'system' } })
+    // Attachments left in the temporary folders by an earlier session are swept at startup.
+    expect(mocks.fs.readdirSync).toHaveBeenCalledWith(join(tmpdir(), 'aerio-attachments'))
+    expect(mocks.fs.readdirSync).toHaveBeenCalledWith(join(mocks.app.getPath(), 'aerio-task-attachments'))
+    expect(mocks.fs.rmSync).not.toHaveBeenCalled()
   })
 
   it('exposes provider task IPC and rejects malformed identities before calling the service', async () => {
@@ -417,12 +442,12 @@ describe('Electron main process', { concurrent: false }, () => {
     expect(chatMocks.service.timeline).toHaveBeenCalledWith('account', '!room:example.org')
     expect(() => invoke('chat:timeline', 'account', 42)).toThrow(/Invalid chat identifier/)
     // The hidden chat service can never drive renderer commands.
-    expect(() => mocks.ipcHandlers.get('chat:snapshot')!({ sender: { id: 9999 } })).toThrow(/not available to the chat service/)
+    expect(() => mocks.ipcHandlers.get('chat:snapshot')!({ sender: { id: 9999 }, senderFrame: { url: 'aerio-chat-service://app/index.html', parent: null } })).toThrow(/untrusted window/)
     invoke('app-lock:enable', 'chat lock fixture passphrase')
     invoke('app-lock:lock')
     expect(chatMocks.runtime.lockChanged).toHaveBeenLastCalledWith(true)
     expect(options.isLocked()).toBe(true)
-    expect(() => invoke('chat:timeline', 'account', '!room:example.org')).toThrow(/Unlock Aerio to use Chat/)
+    expect(() => invoke('chat:timeline', 'account', '!room:example.org')).toThrow(/Unlock Aerio/)
     invoke('app-lock:unlock', 'chat lock fixture passphrase')
     expect(chatMocks.runtime.lockChanged).toHaveBeenLastCalledWith(false)
     invoke('app-lock:disable', 'chat lock fixture passphrase')
@@ -728,6 +753,126 @@ describe('Electron main process', { concurrent: false }, () => {
     await expect(invoke('mail:diagnostics:export')).resolves.toEqual({})
     mocks.shell.openPath.mockResolvedValueOnce('No application')
     await expect(invoke('mail:attachment:open', 'a1b2', 'message', 'attachment', 'file.txt')).resolves.toEqual({ error: 'No application' })
+  })
+
+  it('never launches programs, scripts or shortcuts from attachments but still saves them', async () => {
+    mocks.shell.openPath.mockClear()
+    mocks.worker.request.mockClear()
+    for (const filename of ['invoice.pdf.exe', 'INVOICE.PDF.EXE', 'photo.jpg.lnk', 'run.js', 'report.hta', 'setup.exe. .', 'update.ps1', 'installer.command', 'tool.desktop', 'evil.exe::$DATA', 42 as any]) {
+      await expect(invoke('mail:attachment:open', 'a1b2', 'message', 'attachment', filename)).resolves.toEqual({ error: expect.stringMatching(/can't be opened directly\. Save it instead\./) })
+    }
+    expect(mocks.shell.openPath).not.toHaveBeenCalled()
+    expect(mocks.worker.request).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'attachment:extract' }))
+
+    await expect(invoke('mail:attachment:open', 'a1b2', 'message', 'attachment', 'report.pdf')).resolves.toEqual({})
+    const extracted = mocks.worker.request.mock.calls.map(([command]) => command).find((command) => command.type === 'attachment:extract')
+    expect(dirname(extracted.payload.targetPath)).toBe(join(tmpdir(), 'aerio-attachments'))
+    expect(mocks.shell.openPath).toHaveBeenCalledExactlyOnceWith(extracted.payload.targetPath)
+
+    mocks.setSaveResult({ canceled: false, filePath: 'C:\\saved\\invoice.pdf.exe' })
+    await expect(invoke('mail:attachment:save', 'a1b2', 'message', 'attachment', 'invoice.pdf.exe')).resolves.toEqual({ savedPath: 'C:\\saved\\invoice.pdf.exe' })
+    mocks.setSaveResult({ canceled: true })
+
+    mocks.shell.openPath.mockClear()
+    mocks.setExistsResult(true)
+    try {
+      await expect(invoke('productivity:note-attachment-open', join(mocks.app.getPath(), 'note-attachments', 'tool.bat'))).resolves.toEqual({ error: expect.stringMatching(/can't be opened directly/) })
+      expect(mocks.shell.openPath).not.toHaveBeenCalled()
+      await expect(invoke('productivity:note-attachment-open', join(mocks.app.getPath(), 'note-attachments', 'brief.pdf'))).resolves.toEqual({})
+      expect(mocks.shell.openPath).toHaveBeenCalledOnce()
+    } finally {
+      mocks.setExistsResult((path) => path.endsWith('icon.png') || path.endsWith('trayTemplate.png'))
+    }
+  })
+
+  it('rejects IPC from anything but the top-level frame of an Aerio window on the app page', async () => {
+    const contents = mocks.windows[0].webContents
+    const page = contents.mainFrame.url
+    expect(page).toMatch(/^file:\/\/\/.*dist\/index\.html$/)
+    const call = (channel: string, value: any) => mocks.ipcHandlers.get(channel)!(value)
+    mocks.worker.request.mockClear()
+    mocks.diagnosticLogger.log.mockClear()
+    const untrusted = [
+      undefined,
+      {},
+      { sender: contents },
+      { sender: contents, senderFrame: null },
+      // A subframe of the app window, even one showing the app page.
+      { sender: contents, senderFrame: { url: page, parent: contents.mainFrame, frameTreeNodeId: 2 } },
+      // A top-level frame object that is not this window's main frame.
+      { sender: contents, senderFrame: { url: page, parent: null, frameTreeNodeId: 7 } },
+      // The app window after it somehow navigated away.
+      { sender: contents, senderFrame: { ...contents.mainFrame, url: 'https://evil.example/index.html' } },
+      { sender: contents, senderFrame: { ...contents.mainFrame, url: 'file:///C:/Users/Public/index.html' } },
+      { sender: contents, senderFrame: { ...contents.mainFrame, url: 'about:blank' } },
+      // A webContents Aerio never opened, claiming the app page.
+      { sender: { id: 77, mainFrame: { url: page, parent: null } }, senderFrame: { url: page, parent: null } },
+      // The hidden chat service page on a renderer channel.
+      { sender: { id: 9999 }, senderFrame: { url: 'aerio-chat-service://app/index.html', parent: null } }
+    ]
+    for (const channel of ['mail:threads:list', 'mail:threads:get', 'mail:message:source', 'mail:attachment:open', 'mail:attachment:save', 'productivity:snapshot', 'preferences:load', 'app-lock:status', 'app-lock:unlock', 'tasks:snapshot', 'chat:snapshot', 'window:close']) {
+      for (const value of untrusted) expect(() => call(channel, value), channel).toThrow(/untrusted window/)
+    }
+    expect(mocks.worker.request).not.toHaveBeenCalled()
+    expect(mocks.diagnosticLogger.log).toHaveBeenCalledWith(expect.objectContaining({ event: 'ipc-sender-rejected', details: { channel: 'mail:threads:list' } }))
+    // The same frame object under a different identity still counts when Electron reports the same frame id.
+    expect(call('app-lock:status', { sender: contents, senderFrame: { ...contents.mainFrame, url: `${page}?view=message#x` } })).toEqual({ enabled: false, locked: false })
+    await expect(invoke('mail:threads:list', { accountIds: ['a1b2'] })).resolves.toMatchObject({ command: 'mail:list' })
+  })
+
+  it('refuses workspace data over IPC while locked and keeps the lock screen channels working', async () => {
+    const window = mocks.windows[0]
+    invoke('app-lock:enable', 'ipc lock fixture passphrase')
+    invoke('app-lock:lock')
+    mocks.worker.request.mockClear()
+    mocks.store.snapshot.mockClear()
+    mocks.shell.openPath.mockClear()
+    mocks.dialog.showSaveDialog.mockClear()
+    try {
+      const reads: [string, ...any[]][] = [
+        ['mail:threads:list', { accountIds: ['a1b2'] }], ['mail:threads:get', 'a1b2', 'thread'], ['mail:message:source', 'a1b2', 'message'],
+        ['mail:attachment:open', 'a1b2', 'message', 'attachment', 'report.pdf'], ['mail:attachment:save', 'a1b2', 'message', 'attachment', 'report.pdf'],
+        ['mail:attachments:list', {}], ['mail:accounts:list'], ['mail:drafts:list'], ['mail:labels:list'], ['mail:recipients:suggest', 'a'],
+        ['productivity:snapshot'], ['productivity:local-snapshot'], ['productivity:local-export'], ['tasks:snapshot'], ['tasks:export'],
+        ['preferences:load'], ['files:choose'], ['window:open-message', { source: 'connected', accountId: 'a1b2', threadId: 'thread', title: 'Locked' }],
+        ['app-lock:enable', 'another passphrase'], ['mail:diagnostics:export'], ['gmail:credentials:status']
+      ]
+      for (const [channel, ...args] of reads) expect(() => invoke(channel, ...args), channel).toThrow(/Unlock Aerio/)
+      // Every registered channel is covered, not only the ones listed above.
+      const allowed = ['app-lock:status', 'app-lock:unlock', 'app-lock:lock', 'app-lock:disable', 'window:minimize', 'window:maximize', 'window:close', 'window:is-maximized', 'preferences:save', 'productivity:local-save', 'mail:network']
+      for (const channel of mocks.ipcHandlers.keys()) {
+        if (!allowed.includes(channel)) expect(() => invoke(channel), channel).toThrow(/Unlock Aerio/)
+      }
+      expect(mocks.worker.request).not.toHaveBeenCalled()
+      expect(mocks.store.snapshot).not.toHaveBeenCalled()
+      expect(mocks.shell.openPath).not.toHaveBeenCalled()
+      expect(mocks.dialog.showSaveDialog).not.toHaveBeenCalled()
+
+      expect(invoke('app-lock:status')).toEqual({ enabled: true, locked: true })
+      expect(invoke('app-lock:lock')).toEqual({ enabled: true, locked: true })
+      expect(invoke('window:is-maximized')).toBe(false)
+      window.minimize.mockClear()
+      invoke('window:minimize')
+      expect(window.minimize).toHaveBeenCalledOnce()
+      window.restore()
+      invoke('window:maximize'); invoke('window:maximize')
+      await invoke('mail:network', true)
+      // Edits made just before locking are still written.
+      expect(() => invoke('productivity:local-save', { tasks: [], notes: [] })).not.toThrow()
+      expect(() => invoke('app-lock:unlock', 'wrong passphrase')).toThrow(/incorrect/)
+      expect(() => invoke('mail:threads:get', 'a1b2', 'thread')).toThrow(/Unlock Aerio/)
+      // Being locked never makes an untrusted sender acceptable.
+      expect(() => mocks.ipcHandlers.get('app-lock:unlock')!({ sender: {}, senderFrame: { url: window.webContents.mainFrame.url, parent: null } }, 'ipc lock fixture passphrase')).toThrow(/untrusted window/)
+      davMocks.ipc.broadcast.mockClear()
+      expect(invoke('app-lock:unlock', 'ipc lock fixture passphrase')).toEqual({ enabled: true, locked: false })
+      // State a locked window could not fetch at startup is pushed once it unlocks.
+      expect(davMocks.ipc.broadcast).toHaveBeenCalledOnce()
+      await expect(invoke('mail:threads:get', 'a1b2', 'thread')).resolves.toMatchObject({ id: 'thread' })
+      expect(invoke('productivity:snapshot')).toBeDefined()
+    } finally {
+      try { invoke('app-lock:unlock', 'ipc lock fixture passphrase') } catch { /* Already unlocked. */ }
+      invoke('app-lock:disable', 'ipc lock fixture passphrase')
+    }
   })
 
   it('routes mail templates, authorizes used template attachments for drafts, and backs templates up with local data', async () => {
@@ -1630,8 +1775,8 @@ describe('Electron main process', { concurrent: false }, () => {
     }
     invoke('window:open-message', { title: 'Message with id', source: 'connected', accountId: 'a', threadId: 't', messageId: 'm' })
     expect(mocks.windows.at(-1).loadFile).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ query: expect.objectContaining({ messageId: 'm' }) }))
-    expect(mocks.ipcHandlers.get('window:is-maximized')!({ sender: {} })).toBe(false)
-    expect(() => mocks.ipcHandlers.get('window:maximize')!({ sender: {} })).not.toThrow()
+    expect(invokeOwnerless('window:is-maximized')).toBe(false)
+    expect(() => invokeOwnerless('window:maximize')).not.toThrow()
 
     expect(() => invoke('productivity:event-update', { title: '' })).toThrow(/valid event/)
     await invoke('mail:recipients:suggest', 42 as any)
@@ -1647,17 +1792,55 @@ describe('Electron main process', { concurrent: false }, () => {
     await expect(invoke('gmail:credentials:import')).resolves.toEqual({ configured: true })
     mocks.setOpenResult({ canceled: false, filePaths: ['C:\\large-profile.png'] })
     mocks.image.getSize.mockReturnValueOnce({ width: 512, height: 256 })
-    const profileHandler = mocks.ipcHandlers.get('profile:image:choose')!
-    await expect(profileHandler({ sender: {} })).resolves.toBe('data:image/png;base64,AA==')
+    await expect(invokeOwnerless('profile:image:choose')).resolves.toBe('data:image/png;base64,AA==')
     expect(mocks.image.resize).toHaveBeenCalledWith({ width: 256, height: 128, quality: 'best' })
     mocks.setSaveResult({ canceled: false })
     await expect(invoke('mail:attachment:save', 'a', 'm', 'x', '...')).resolves.toEqual({})
-    await expect(mocks.ipcHandlers.get('mail:diagnostics:export')!({ sender: {} })).resolves.toEqual({})
+    await expect(invokeOwnerless('mail:diagnostics:export')).resolves.toEqual({})
 
     process.env.ELECTRON_RENDERER_URL = 'http://localhost:5173/'
     mocks.appHandlers.get('activate')?.()
     expect(mocks.windows.filter((window) => window.options.title === 'Aerio').at(-1).loadURL).toHaveBeenCalledWith('http://localhost:5173/')
-    delete process.env.ELECTRON_RENDERER_URL
+    // An installed build ignores the development server and the screenshot-and-quit hook.
+    const developmentMain = mocks.windows.filter((window) => window.options.title === 'Aerio').at(-1)
+    developmentMain.handlers.get('closed')?.()
+    process.env.AERIO_CAPTURE_PATH = 'C:\\capture\\shot.png'
+    mocks.app.isPackaged = true
+    const resourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+    Object.defineProperty(process, 'resourcesPath', { value: join(mocks.app.getAppPath(), 'resources'), configurable: true })
+    try {
+      mocks.appHandlers.get('activate')?.()
+      const packagedMain = mocks.windows.filter((window) => window.options.title === 'Aerio').at(-1)
+      expect(packagedMain).not.toBe(developmentMain)
+      expect(packagedMain.loadURL).not.toHaveBeenCalled()
+      expect(packagedMain.loadFile).toHaveBeenCalledWith(expect.stringMatching(/index\.html$/), undefined)
+      vi.useFakeTimers()
+      try {
+        packagedMain.handlers.get('ready-to-show')?.()
+        vi.advanceTimersByTime(5_000)
+      } finally { vi.useRealTimers() }
+      expect(packagedMain.webContents.capturePage).not.toHaveBeenCalled()
+      // The same variables still work for an unpackaged development run.
+      packagedMain.handlers.get('closed')?.()
+      mocks.app.isPackaged = false
+      mocks.appHandlers.get('activate')?.()
+      const captureMain = mocks.windows.filter((window) => window.options.title === 'Aerio').at(-1)
+      expect(captureMain.loadURL).toHaveBeenCalledWith('http://localhost:5173/?workspace=connected')
+      // A development window is trusted only on the development origin.
+      const frame = (url: string) => ({ sender: captureMain.webContents, senderFrame: { ...captureMain.webContents.mainFrame, url } })
+      captureMain.webContents.mainFrame = { url: 'http://localhost:5173/?workspace=connected', parent: null, frameTreeNodeId: 1 }
+      expect(mocks.ipcHandlers.get('app-lock:status')!({ sender: captureMain.webContents, senderFrame: captureMain.webContents.mainFrame })).toEqual({ enabled: false, locked: false })
+      expect(() => mocks.ipcHandlers.get('app-lock:status')!(frame('http://localhost:9999/'))).toThrow(/untrusted window/)
+      expect(() => mocks.ipcHandlers.get('app-lock:status')!(frame('file:///C:/elsewhere/index.html'))).toThrow(/untrusted window/)
+      captureMain.handlers.get('closed')?.()
+    } finally {
+      mocks.app.isPackaged = false
+      if (resourcesPath) Object.defineProperty(process, 'resourcesPath', resourcesPath)
+      else delete (process as { resourcesPath?: string }).resourcesPath
+      delete process.env.AERIO_CAPTURE_PATH
+      delete process.env.ELECTRON_RENDERER_URL
+    }
+    mocks.appHandlers.get('activate')?.()
     invoke('preferences:save', { schemaVersion: 1, settings: { theme: 'system', density: 'comfortable', closeToTray: false, notifications: true, startModule: 'mail' } })
     mocks.app.quit.mockClear()
     mocks.appHandlers.get('window-all-closed')?.()
@@ -1767,6 +1950,104 @@ describe('Electron main process', { concurrent: false }, () => {
     }
   })
 
+  it('logs mail worker lifecycle events, resumes accounts after a restart, and offers a restart when the worker gives up', async () => {
+    expect(mocks.MailWorkerClient.mock.calls[0][4]).toEqual({ onLifecycle: expect.any(Function) })
+    const logged = (event: string) => mocks.diagnosticLogger.log.mock.calls.map(([record]: any[]) => record).filter((record: any) => record.component === 'mail-worker' && record.event === event)
+    mocks.diagnosticLogger.log.mockClear()
+    mocks.emitWorkerLifecycle({ type: 'crashed', message: 'boom', exitCode: 1, consecutiveCrashes: 1, rejectedRequests: 2, restartInMs: 1_000 })
+    mocks.emitWorkerLifecycle({ type: 'restarting', attempt: 1 })
+    mocks.emitWorkerLifecycle({ type: 'restart-failed', attempt: 1, message: 'no database' })
+    expect(logged('worker-crashed')).toEqual([expect.objectContaining({ level: 'error', message: 'boom', details: { exitCode: 1, consecutiveCrashes: 1, rejectedRequests: 2, restartInMs: 1_000, message: 'boom' } })])
+    expect(logged('worker-restarting')).toEqual([expect.objectContaining({ level: 'info', details: { attempt: 1 } })])
+    expect(logged('worker-restart-failed')).toEqual([expect.objectContaining({ level: 'error', message: 'no database' })])
+
+    // After a restart main repeats its start-up step: accounts whose sign-in lapsed are verified and synchronized.
+    const previous = mocks.accounts
+    mocks.accounts = [
+      { id: 'a1b2', provider: 'gmail', email: 'person@example.test', status: 'ready', archived: false, syncEnabled: true },
+      { id: 'c3d4', provider: 'microsoft', email: 'ms@example.test', status: 'needs-auth', archived: false, syncEnabled: true },
+      { id: 'e5f6', provider: 'gmail', email: 'paused@example.test', status: 'needs-auth', archived: false, syncEnabled: false }
+    ]
+    mocks.worker.request.mockClear()
+    for (const window of mocks.windows) window.webContents.send.mockClear()
+    mocks.emitWorkerLifecycle({ type: 'restarted', attempt: 1 })
+    expect(logged('worker-restarted')).toEqual([expect.objectContaining({ level: 'info' })])
+    await vi.waitFor(() => expect(mocks.worker.request).toHaveBeenCalledWith({ type: 'sync:start', payload: { accountId: 'c3d4' } }))
+    expect(mocks.worker.request).toHaveBeenCalledWith({ type: 'accounts:verify', payload: { accountId: 'c3d4' } })
+    expect(mocks.worker.request).not.toHaveBeenCalledWith({ type: 'accounts:verify', payload: { accountId: 'a1b2' } })
+    expect(mocks.worker.request).not.toHaveBeenCalledWith({ type: 'accounts:verify', payload: { accountId: 'e5f6' } })
+    for (const window of mocks.FakeBrowserWindow.getAllWindows()) expect(window.webContents.send).toHaveBeenCalledWith('mail:event', { type: 'accounts-changed', payload: mocks.accounts })
+    // The restarted account's provider is known to the credential lookup again.
+    expect(await invoke('mail:accounts:imap-settings', 'unknown')).toEqual({ imapHost: 'imap.example.test' })
+    expect(() => invoke('mail:accounts:imap-settings', 'c3d4')).toThrow(/does not use IMAP/)
+    // A failed resume is recorded and never thrown.
+    mocks.failWorker(new Error('worker is gone'))
+    mocks.emitWorkerLifecycle({ type: 'restarted', attempt: 2 })
+    await vi.waitFor(() => expect(logged('worker-resume-failed')).toEqual([expect.objectContaining({ level: 'error', message: 'worker is gone' })]))
+    mocks.accounts = previous
+
+    // Giving up is surfaced with a restart offer; "Later" leaves Aerio running.
+    mocks.app.relaunch.mockClear()
+    mocks.app.quit.mockClear()
+    mocks.setMessageResult({ response: 1 })
+    mocks.emitWorkerLifecycle({ type: 'gave-up', consecutiveCrashes: 5, message: 'The mail engine stopped 5 times in a row' })
+    expect(logged('worker-gave-up')).toEqual([expect.objectContaining({ level: 'error', message: 'The mail engine stopped 5 times in a row' })])
+    await vi.waitFor(() => expect(mocks.dialog.showMessageBox).toHaveBeenCalledOnce())
+    const main = mocks.windows.filter((window) => window.options.title === 'Aerio').at(-1)
+    expect(mocks.dialog.showMessageBox).toHaveBeenCalledWith(main, expect.objectContaining({ type: 'error', buttons: ['Restart Aerio', 'Later'], cancelId: 1 }))
+    await Promise.resolve()
+    expect(mocks.app.relaunch).not.toHaveBeenCalled()
+    mocks.setMessageResult({ response: 0 })
+    mocks.emitWorkerLifecycle({ type: 'gave-up', consecutiveCrashes: 5, message: 'again' })
+    await vi.waitFor(() => expect(mocks.app.relaunch).toHaveBeenCalledOnce())
+    expect(mocks.app.quit).toHaveBeenCalledOnce()
+    mocks.setMessageResult({ response: 1 })
+    mocks.dialog.showMessageBox.mockClear()
+  })
+
+  it('reports an unreadable credential vault and resets it only after a native confirmation, never while locked', async () => {
+    expect(await invoke('mail:credentials:vault-status')).toEqual({ unreadable: false })
+    // A readable vault is never reset and nothing is asked.
+    expect(await invoke('mail:credentials:vault-reset')).toEqual({ reset: false })
+    expect(mocks.dialog.showMessageBox).not.toHaveBeenCalled()
+    mocks.vault.unreadable = true
+    try {
+      expect(await invoke('mail:credentials:vault-status')).toEqual({ unreadable: true })
+      mocks.setMessageResult({ response: 1 })
+      expect(await invoke('mail:credentials:vault-reset')).toEqual({ reset: false })
+      expect(mocks.dialog.showMessageBox).toHaveBeenCalledWith(mocks.windows[0], expect.objectContaining({
+        type: 'warning', buttons: ['Reset saved credentials', 'Cancel'], defaultId: 1, cancelId: 1,
+        detail: expect.stringMatching(/every mail, calendar and contacts account will need to sign in again.*copy of the old credential file is kept/s)
+      }))
+      expect(mocks.vault.discardUnreadable).not.toHaveBeenCalled()
+      mocks.setMessageResult({ response: 0 })
+      mocks.vault.discardUnreadable.mockReturnValueOnce('C:\\aerio-test\\oauth-vault.dat.unreadable-1')
+      expect(await invoke('mail:credentials:vault-reset')).toEqual({ reset: true, preservedPath: 'C:\\aerio-test\\oauth-vault.dat.unreadable-1' })
+      // The file had already gone: the reset still succeeds, with nothing to point at.
+      expect(await invoke('mail:credentials:vault-reset')).toEqual({ reset: true })
+      expect(mocks.vault.discardUnreadable).toHaveBeenCalledTimes(2)
+      // An ownerless window still gets the confirmation.
+      mocks.dialog.showMessageBox.mockClear()
+      mocks.setMessageResult({ response: 1 })
+      expect(await invokeOwnerless('mail:credentials:vault-reset')).toEqual({ reset: false })
+      expect(mocks.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ title: 'Reset saved credentials' }))
+      // Neither channel answers while the app lock is engaged.
+      invoke('app-lock:enable', 'vault lock fixture')
+      invoke('app-lock:lock')
+      mocks.dialog.showMessageBox.mockClear()
+      mocks.vault.discardUnreadable.mockClear()
+      expect(() => invoke('mail:credentials:vault-status')).toThrow(/Unlock Aerio/)
+      expect(() => invoke('mail:credentials:vault-reset')).toThrow(/Unlock Aerio/)
+      expect(mocks.dialog.showMessageBox).not.toHaveBeenCalled()
+      expect(mocks.vault.discardUnreadable).not.toHaveBeenCalled()
+      invoke('app-lock:disable', 'vault lock fixture')
+    } finally {
+      mocks.vault.unreadable = false
+      mocks.setMessageResult({ response: 1 })
+      mocks.dialog.showMessageBox.mockClear()
+    }
+  })
+
   it('forwards worker events, updates polling, and releases services during shutdown', async () => {
     mocks.emitWorker({ type: 'sync-progress', payload: { accountId: 'a1b2', phase: 'ready' } })
     expect(mocks.windows.some((window) => window.webContents.send.mock.calls.some(([channel, value]: any[]) => channel === 'mail:event' && value.type === 'sync-progress'))).toBe(true)
@@ -1783,12 +2064,52 @@ describe('Electron main process', { concurrent: false }, () => {
     close.preventDefault.mockClear()
     main.handlers.get('close')(close)
     expect(close.preventDefault).not.toHaveBeenCalled()
-    mocks.appHandlers.get('before-quit')?.()
-    mocks.appHandlers.get('will-quit')?.()
+    // The first quit request is held until the mail worker has shut down; services are released at once.
+    let finishClose: () => void = () => {}
+    mocks.worker.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { finishClose = () => resolve(undefined) }))
+    mocks.app.quit.mockClear()
+    const quit = { preventDefault: vi.fn() }
+    mocks.appHandlers.get('before-quit')?.(quit)
+    expect(quit.preventDefault).toHaveBeenCalledOnce()
+    expect(mocks.worker.close).toHaveBeenCalledOnce()
+    expect(mocks.store.close).toHaveBeenCalledOnce()
+    // A second request while the worker is still closing is held too and does not release anything twice.
+    const repeated = { preventDefault: vi.fn() }
+    mocks.appHandlers.get('before-quit')?.(repeated)
+    expect(repeated.preventDefault).toHaveBeenCalledOnce()
+    expect(mocks.worker.close).toHaveBeenCalledOnce()
+    expect(mocks.store.close).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(mocks.app.quit).not.toHaveBeenCalled()
+    // The preferences database stays open until will-quit: closing windows still read the tray preference.
+    expect(await invoke('preferences:load')).toMatchObject({ schemaVersion: 1 })
+    finishClose()
+    await vi.waitFor(() => expect(mocks.app.quit).toHaveBeenCalledOnce())
+    // The quit that follows passes straight through, so the wait cannot loop.
+    const final = { preventDefault: vi.fn() }
+    mocks.appHandlers.get('before-quit')?.(final)
+    expect(final.preventDefault).not.toHaveBeenCalled()
+    expect(mocks.worker.close).toHaveBeenCalledOnce()
+    expect(mocks.app.quit).toHaveBeenCalledOnce()
+    // A worker that gives up during shutdown does not raise a dialog over a quitting app.
+    mocks.dialog.showMessageBox.mockClear()
+    mocks.emitWorkerLifecycle({ type: 'gave-up', consecutiveCrashes: 5, message: 'stopped' })
+    await Promise.resolve()
+    expect(mocks.dialog.showMessageBox).not.toHaveBeenCalled()
+    // Opened attachments do not outlive the session; a file that cannot be removed never blocks quitting.
+    mocks.fs.readdirSync.mockImplementation((path: string) => path.endsWith('aerio-attachments') ? ['id-report.pdf', 'id-locked.pdf'] : ['download'])
+    mocks.fs.rmSync.mockImplementation((path: string) => { if (path.endsWith('id-locked.pdf')) throw new Error('EBUSY') })
+    expect(() => mocks.appHandlers.get('will-quit')?.()).not.toThrow()
+    expect(mocks.fs.rmSync).toHaveBeenCalledWith(join(tmpdir(), 'aerio-attachments', 'id-report.pdf'), { recursive: true, force: true })
+    expect(mocks.fs.rmSync).toHaveBeenCalledWith(join(tmpdir(), 'aerio-attachments', 'id-locked.pdf'), { recursive: true, force: true })
+    expect(mocks.fs.rmSync).toHaveBeenCalledWith(join(mocks.app.getPath(), 'aerio-task-attachments', 'download'), { recursive: true, force: true })
     expect(mocks.updateManager.stop).toHaveBeenCalled()
     // The automation channel closes so bridges report that Aerio is not running.
     expect(mcpMocks.runtime.stop).toHaveBeenCalled()
     expect(mocks.store.close).toHaveBeenCalled()
     expect(mocks.worker.close).toHaveBeenCalled()
+    expect(() => invoke('preferences:load')).toThrow(/database is not ready/)
+    // electron-updater's install announcement is wired to the same coordinator.
+    expect(mocks.autoUpdaterHandlers.has('before-quit-for-update')).toBe(true)
   })
 })

@@ -2,6 +2,20 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AerioDesktopApi, AppPreferences } from '@shared/types/types'
 import type { ApplyMailActionInput, MailDraftInput, MailWorkerEvent, ImapAccountInput, MailQuery } from '@shared/types/mail-types'
 
+// The renderer's root component is loaded lazily, so a command sent as soon as the page has loaded can arrive
+// before anything subscribes. It is kept until the first subscriber registers instead of being dropped.
+const composeSubscribers = new Set<() => void>()
+let composePending = false
+const deliverCompose = () => {
+  if (!composePending || !composeSubscribers.size) return
+  composePending = false
+  for (const callback of [...composeSubscribers]) callback()
+}
+ipcRenderer.on('command:compose', () => {
+  composePending = true
+  deliverCompose()
+})
+
 const api: AerioDesktopApi = {
   spotlight: {
     status: () => ipcRenderer.invoke('spotlight:status'),
@@ -373,9 +387,12 @@ const api: AerioDesktopApi = {
     return () => ipcRenderer.removeListener('window:maximized-state', listener)
   },
   onComposeCommand: (callback) => {
-    const listener = () => callback()
-    ipcRenderer.on('command:compose', listener)
-    return () => ipcRenderer.removeListener('command:compose', listener)
+    // One subscription per call, even when the same function is passed twice.
+    const subscriber = () => callback()
+    composeSubscribers.add(subscriber)
+    // Deferred, so a subscriber that is removed again at once (React StrictMode) does not consume the command.
+    if (composePending) queueMicrotask(deliverCompose)
+    return () => { composeSubscribers.delete(subscriber) }
   },
   ai: {
     conversation: {
@@ -505,6 +522,8 @@ const api: AerioDesktopApi = {
       status: () => ipcRenderer.invoke('gmail:credentials:status'),
       import: () => ipcRenderer.invoke('gmail:credentials:import'),
       microsoftStatus: () => ipcRenderer.invoke('mail:credentials:microsoft-status'),
+      vaultStatus: () => ipcRenderer.invoke('mail:credentials:vault-status'),
+      resetVault: () => ipcRenderer.invoke('mail:credentials:vault-reset'),
       configureMicrosoft: (clientId) => ipcRenderer.invoke('mail:credentials:microsoft-configure', clientId)
     },
     presets: () => ipcRenderer.invoke('mail:providers:presets'),

@@ -20,6 +20,7 @@ import CloudStorageAccountsSection from '@/features/mail/components/CloudStorage
 import MeetingHostsSection from '@/features/meetings/components/MeetingHostsSection'
 import McpAutomationSection from './McpAutomationSection'
 import SpotlightSettings from './SpotlightSettings'
+import CredentialVaultSection from './CredentialVaultSection'
 
 const readReceiptChoices: [MailReadReceiptPolicy, string][] = [['never', 'Never send'], ['ask', 'Ask me'], ['always', 'Always send']]
 
@@ -206,6 +207,7 @@ export default function SettingsModal({ preferences, onChange, onClose, onLocalD
   return (
     <Modal title="Aerio settings" subtitle="Make your workspace feel just right." width="medium" onClose={onClose}>
       <div className="settings-sections">
+        <CredentialVaultSection />
         <section className="settings-section">
           <div className="settings-icon"><LockKeyhole size={18} /></div>
           <div className="settings-content">
