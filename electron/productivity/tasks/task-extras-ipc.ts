@@ -12,6 +12,7 @@ import { relinkAttachments, TaskAttachmentFiles } from './task-attachments'
 import type { TaskBackup } from './task-backup'
 import { CALDAV_SOURCE_LIMIT } from '@shared/types/caldav-task-types'
 import { TaskReminderService, type TaskReminderCandidate } from './task-reminders'
+import { DANGEROUS_FILE_MESSAGE, isDangerousToOpen } from '../../app/attachment-safety'
 import type { TaskService } from './task-service'
 
 export interface TaskExtrasOptions {
@@ -98,6 +99,8 @@ export function registerTaskExtras(options: TaskExtrasOptions) {
   }
   const refreshReminders = () => { try { reminders.tick() } catch { /* The next pass retries. */ } }
   const openDownloaded = async (name: string, bytes: Uint8Array) => {
+    // Programs, scripts and shortcuts are never launched from a task.
+    if (isDangerousToOpen(name)) return { error: DANGEROUS_FILE_MESSAGE }
     const directory = join(options.tempDirectory, 'aerio-task-attachments', randomUUID())
     mkdirSync(directory, { recursive: true })
     const safe = basename(name).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 200) || 'attachment'
@@ -110,6 +113,7 @@ export function registerTaskExtras(options: TaskExtrasOptions) {
   options.ipcMain.handle('tasks:attachments:choose', unlocked(async (event) => files.copyIn(await options.chooseFiles(event, 'Attach files to task'))))
   options.ipcMain.handle('tasks:attachments:open', unlocked(async (_event, path: unknown) => {
     if (typeof path !== 'string' || !files.isManaged(path) || !existsSync(path)) throw new Error('That task attachment is no longer available')
+    if (isDangerousToOpen(path)) return { error: DANGEROUS_FILE_MESSAGE }
     const error = await options.openPath(path)
     return error ? { error } : {}
   }))

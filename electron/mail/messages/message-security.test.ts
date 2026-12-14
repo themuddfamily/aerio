@@ -105,3 +105,97 @@ describe('sanitizeMessageHtmlWithReport tracking protection', () => {
     fetchSpy.mockRestore()
   })
 })
+
+describe('sanitizeMessageHtml image source allowlist', () => {
+  const tracker = Buffer.from('https://tracker.example/open.gif?id=1', 'utf8').toString('base64url')
+
+  it('drops sender supplied app protocol sources so they are never fetched without approval', () => {
+    const sources = [
+      `aerio-image://fetch/${tracker}`,
+      'aerio-image://favicon/tracker.example',
+      `AERIO-IMAGE://fetch/${tracker}`,
+      `  aerio-image://fetch/${tracker}`,
+      `\u0001\t aerio-image://fetch/${tracker}`,
+      `aerio-\nimage://fetch/${tracker}`,
+      `aerio-image:fetch/${tracker}`,
+      `&#97;erio-image://fetch/${tracker}`
+    ]
+    for (const allowRemoteImages of [false, true]) {
+      for (const source of sources) {
+        const { html, remoteContent } = sanitizeMessageHtmlWithReport(`<img src="${source}" alt="Logo">`, allowRemoteImages)
+        expect(html.toLowerCase()).not.toContain('aerio')
+        expect(html).not.toContain('src=')
+        expect(html).toContain('alt="Logo"')
+        expect(remoteContent.remoteImages).toBe(0)
+      }
+    }
+  })
+
+  it('drops every other unsupported image source', () => {
+    const html = sanitizeMessageHtml([
+      '<img src="//images.example/a.png">',
+      '<img src="/relative.png">',
+      '<img src="file:///C:/secret.png">',
+      '<img src="ftp://images.example/a.png">',
+      '<img src="data:text/html;base64,PHNjcmlwdD4=">',
+      '<img src="javascript:alert(1)">',
+      '<img src="https://">',
+      '<img srcset="aerio-image://favicon/tracker.example 1x">'
+    ].join(''), true)
+    expect(html).not.toContain('src')
+    expect(html.match(/<img/g)).toHaveLength(8)
+  })
+
+  it('keeps embedded sources and still proxies approved remote images', () => {
+    const html = sanitizeMessageHtml('<img src=" CID:logo"><img src="data:image/png;base64,iVBORw0KGgo="><img src="https://images.example/photo.png">', true)
+    expect(html).toContain('src="CID:logo"')
+    expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="')
+    expect(html).toContain(`src="aerio-image://fetch/${Buffer.from('https://images.example/photo.png', 'utf8').toString('base64url')}"`)
+  })
+
+  it('treats slashless and obfuscated http sources as remote instead of passing them through', () => {
+    const sources = ['https:images.example/photo.png', ' HTTPS://images.example/photo.png', 'https:\\\\images.example/photo.png', 'ht\ntps://images.example/photo.png']
+    for (const source of sources) {
+      const blocked = sanitizeMessageHtmlWithReport(`<img src="${source}">`)
+      expect(blocked.html).toContain('remote-image-blocked')
+      expect(blocked.html).not.toContain('<img')
+      expect(blocked.remoteContent.remoteImages).toBe(1)
+      const allowed = sanitizeMessageHtml(`<img src="${source}">`, true)
+      expect(allowed).toContain(`src="aerio-image://fetch/${Buffer.from('https://images.example/photo.png', 'utf8').toString('base64url')}"`)
+    }
+  })
+
+  it('does not accept the app image protocol in links', () => {
+    const html = sanitizeMessageHtml(`<a href="aerio-image://fetch/${tracker}">Open</a>`)
+    expect(html).toContain('href="#"')
+    expect(html).not.toContain('aerio-image')
+  })
+})
+
+describe('sanitizeMessageHtml class stripping', () => {
+  it('removes every sender supplied class so mail cannot borrow app styles', () => {
+    const html = sanitizeMessageHtml([
+      '<div class="modal-backdrop"><section class="modal"><h2 class="modal-title">Session expired</h2>',
+      '<p class="x">Sign in</p><a class="primary-button" href="https://phish.example">Continue</a></section></div>',
+      '<table class="modal-backdrop"><tr><td class="modal">Cell</td></tr></table>',
+      '<img class="modal-backdrop" src="cid:logo">',
+      '<img class="modal-backdrop" src="https://images.example/photo.png">'
+    ].join(''), true)
+    expect(html).not.toContain('class=')
+    expect(html).toContain('Session expired')
+    expect(html).toContain('src="cid:logo"')
+  })
+
+  it('removes sender classes from spans, including the generated placeholder names', () => {
+    const html = sanitizeMessageHtml('<span class="modal-backdrop remote-image-blocked remote-image-tracker" title="Hi">Text</span>')
+    expect(html).toBe('<span title="Hi">Text</span>')
+  })
+
+  it('keeps only its own classes on blocked image placeholders', () => {
+    const blocked = sanitizeMessageHtml('<img class="modal-backdrop" src="https://images.example/icon.png" width="32" height="32">')
+    const tracker = sanitizeMessageHtml('<img class="modal-backdrop" src="https://images.example/pixel.gif" width="1" height="1">', true)
+    expect(blocked).toContain('class="remote-image-blocked remote-image-compact remote-image-proportional"')
+    expect(tracker).toContain('class="remote-image-blocked remote-image-compact remote-image-tracker remote-image-proportional"')
+    expect(`${blocked}${tracker}`).not.toContain('modal-backdrop')
+  })
+})

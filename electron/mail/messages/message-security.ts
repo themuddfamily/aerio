@@ -11,6 +11,40 @@ const imageDimension = (value: string | undefined, maximum: number) => {
   return Math.min(Math.max(Number(match[1]), 1), maximum)
 }
 
+/**
+ * Class names the sanitizer itself emits on blocked-image placeholders. Sender
+ * supplied classes are always removed, because message markup is rendered
+ * inside the app document where application styles would otherwise apply.
+ */
+const GENERATED_PLACEHOLDER_CLASSES = ['remote-image-blocked', 'remote-image-compact', 'remote-image-tracker', 'remote-image-proportional']
+
+type ImageSource =
+  | { kind: 'remote'; url: string }
+  | { kind: 'embedded'; url: string }
+  | { kind: 'rejected' }
+
+/**
+ * Classifies a sender supplied image source the way a browser would read it:
+ * tabs and line breaks are ignored and surrounding control characters and
+ * spaces are trimmed. Only http(s), cid: and data:image/ sources are accepted;
+ * everything else, including the app's own aerio-image: protocol, is rejected.
+ */
+const classifyImageSource = (value: string | undefined): ImageSource => {
+  // eslint-disable-next-line no-control-regex
+  const source = (value ?? '').replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '')
+  if (/^https?:/i.test(source)) {
+    try {
+      const url = new URL(source)
+      if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname) return { kind: 'remote', url: url.href }
+    } catch {
+      // Fall through: an unparseable address is never loaded.
+    }
+    return { kind: 'rejected' }
+  }
+  if (/^cid:/i.test(source) || /^data:image\//i.test(source)) return { kind: 'embedded', url: source }
+  return { kind: 'rejected' }
+}
+
 const blockedImageAttributes = (attributes: Record<string, string>, classification: TrackingClassification) => {
   const width = imageDimension(attributes.width, 1600)
   const height = imageDimension(attributes.height, 1200)
@@ -63,7 +97,7 @@ export function sanitizeMessageHtmlWithReport(html: string, allowRemoteImages = 
       'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'tt', 'u', 'ul'
     ],
     allowedAttributes: {
-      '*': ['class', 'dir', 'lang', 'title'],
+      '*': ['dir', 'lang', 'title'],
       a: ['href', 'name', 'target'],
       img: ['src', 'alt', 'title', 'width', 'height'],
       span: ['style', 'role', 'aria-label'],
@@ -72,7 +106,12 @@ export function sanitizeMessageHtmlWithReport(html: string, allowRemoteImages = 
       th: ['align', 'colspan', 'rowspan', 'valign', 'width'],
       font: ['color', 'face', 'size']
     },
-    allowedSchemes: ['http', 'https', 'mailto', 'cid', 'data', 'aerio-image'],
+    // Only the placeholder span generated below may carry classes.
+    allowedClasses: { span: GENERATED_PLACEHOLDER_CLASSES },
+    allowedSchemes: ['http', 'https', 'mailto'],
+    // Scheme filtering runs after transformTags, so an img only ever reaches it
+    // with a source accepted by classifyImageSource or rewritten to the proxy.
+    allowedSchemesByTag: { img: ['cid', 'data', 'aerio-image'] },
     allowProtocolRelative: false,
     disallowedTagsMode: 'discard',
     allowedStyles: {
@@ -98,31 +137,31 @@ export function sanitizeMessageHtmlWithReport(html: string, allowRemoteImages = 
         }
       },
       img: (_tag, attributes) => {
-        const src = attributes.src ?? ''
-        const remote = /^https?:\/\//i.test(src)
+        const source = classifyImageSource(attributes.src)
+        const { src: _untrustedSource, class: _untrustedClass, ...rest } = attributes
+        if (source.kind === 'rejected') return { tagName: 'img', attribs: rest }
+        if (source.kind === 'embedded') return { tagName: 'img', attribs: { ...rest, src: source.url } }
         const classification = classifyTrackingImage({
-          src,
+          src: source.url,
           width: imageDimension(attributes.width, 1600),
           height: imageDimension(attributes.height, 1200),
           style: attributes.style
         })
-        if (remote) recorder.recordImage(classification)
-        if (remote && (!allowRemoteImages || classification.tracker)) {
+        recorder.recordImage(classification)
+        if (!allowRemoteImages || classification.tracker) {
           return {
             tagName: 'span',
             attribs: blockedImageAttributes(attributes, classification),
             text: classification.tracker ? 'Tracking image blocked' : 'Remote image blocked'
           }
         }
-        const attribs: Record<string, string> = { ...attributes }
-        attribs.src = remote ? `aerio-image://fetch/${encodeRemote(src)}` : src
         return {
           tagName: 'img',
-          attribs
+          attribs: { ...rest, src: `aerio-image://fetch/${encodeRemote(source.url)}` }
         }
       },
       span: (_tag, attributes) => {
-        const { style: _untrustedStyle, ...attribs } = attributes
+        const { style: _untrustedStyle, class: _untrustedClass, ...attribs } = attributes
         return { tagName: 'span', attribs }
       }
     }

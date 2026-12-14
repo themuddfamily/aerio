@@ -68,6 +68,32 @@ describe('task extras IPC', () => {
     await expect(invoke('tasks:attachments:open', 7)).rejects.toThrow('no longer available')
   })
 
+  it('never launches programs, scripts or shortcuts attached to a task', async () => {
+    const openPath = vi.fn(async () => '')
+    handlers = new Map()
+    extras.dispose()
+    extras = registerTaskExtras({
+      ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler) } } as never,
+      userData: join(directory, 'profile'), tempDirectory: join(directory, 'temp'), service: () => service as unknown as TaskService, localTasks: () => state.tasks,
+      isLocked: () => state.locked, notificationsEnabled: () => false, chooseFiles: async () => state.chosen, openPath, showNotification: () => {}, broadcast: () => {}
+    })
+    state.chosen = [file('setup.EXE', 'MZ'), file('run.lnk', 'L'), file('plan.txt', 'plan')]
+    const [program, shortcut, text] = await invoke('tasks:attachments:choose') as NonNullable<Task['attachments']>
+    await expect(invoke('tasks:attachments:open', program.path)).resolves.toEqual({ error: expect.stringContaining("can't be opened directly") })
+    await expect(invoke('tasks:attachments:open', shortcut.path)).resolves.toEqual({ error: expect.stringContaining("can't be opened directly") })
+    expect(openPath).not.toHaveBeenCalled()
+    await expect(invoke('tasks:attachments:open', text.path)).resolves.toEqual({})
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(text.path)
+
+    // A downloaded Microsoft To Do attachment is refused before anything is written to the temporary folder.
+    for (const name of ['invoice.pdf.exe', 'macro.js', 'update.ps1.', 'installer.command']) {
+      service.readNativeAttachment.mockResolvedValueOnce({ name, bytes: new Uint8Array([1]) })
+      await expect(invoke('tasks:attachments:open-native', 'entity', 'attachment')).resolves.toEqual({ error: expect.stringContaining("can't be opened directly") })
+    }
+    expect(existsSync(join(directory, 'temp', 'aerio-task-attachments'))).toBe(false)
+    expect(openPath).toHaveBeenCalledOnce()
+  })
+
   it('removes attachments no local or connected task references once they are saved and then dropped', async () => {
     state.chosen = [file('a.txt', 'a'), file('b.txt', 'b')]
     const [kept, dropped] = await invoke('tasks:attachments:choose') as NonNullable<Task['attachments']>
