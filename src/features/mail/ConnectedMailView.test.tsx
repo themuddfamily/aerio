@@ -2,13 +2,15 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MailAccountSummary, MailDraftRecord, MailPage, MailQuickAction, MailQuickActionRunResult, MailSavedSearch, MailThreadDetail, SyncProgress } from '@shared/types/mail-types'
 import { ContextMenuProvider } from '@/ui/ContextMenu'
 import ConnectedMailView from './ConnectedMailView'
 import { KeymapProvider } from '@/lib/use-keymap'
 import { formatMailDateHeading } from './lib/mail-date'
 
+// Counts conversation-row renders (each row renders one avatar).
+const avatarRenders = vi.hoisted(() => ({ count: 0 }))
 vi.mock('./components/MailComposeModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Compose mock"><span>{props.draft ? `Editing ${props.draft.subject}` : props.replyAll ? 'Reply all' : props.forward ? 'Forward' : props.reply ? 'Reply' : `New ${props.initialTo ?? ''}`}</span><button onClick={() => props.onSent({ id: 'send-1', status: 'send-pending', updatedAt: new Date().toISOString(), undoUntil: new Date(Date.now() + 60_000).toISOString() })}>Queue send</button><button onClick={props.onClose}>Close compose</button></div> }))
 vi.mock('./components/MailAccountSetupModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Account setup mock"><button onClick={() => props.onConnected()}>Finish account</button><button onClick={props.onClose}>Close setup</button></div> }))
 vi.mock('./components/MailAccountSettingsModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Account settings mock"><span>{props.account.email}</span><button onClick={() => props.onSaved({ ...props.account, displayName: 'Updated' })}>Save account</button><button onClick={props.onClose}>Close settings</button></div> }))
@@ -22,7 +24,7 @@ vi.mock('./components/MailSearchFiltersPanel', () => ({ default: (props: any) =>
   <button onClick={props.onClose}>Close filters</button>
 </div> }))
 vi.mock('./components/MailSnoozeModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Snooze mock"><button onClick={() => props.onApply(new Date(Date.now() + 60_000).toISOString())}>Apply snooze</button><button onClick={props.onClose}>Close snooze</button></div> }))
-vi.mock('@/ui/SenderAvatar', () => ({ default: ({ name }: any) => <span>{name?.slice(0, 1)}</span> }))
+vi.mock('@/ui/SenderAvatar', () => ({ default: ({ name }: any) => { avatarRenders.count += 1; return <span>{name?.slice(0, 1)}</span> } }))
 vi.mock('./components/ThreadListPreview', () => ({ default: (props: any) => <div data-testid="thread-preview"><button onClick={() => props.onSelect(props.thread.messages[0])}>Select preview message</button><button onClick={() => props.onOpenWindow(props.thread.messages[0])}>Open preview window</button></div> }))
 vi.mock('./components/ThreadMessageAccordion', () => ({ default: (props: any) => <section data-testid={`accordion-${props.message.id}`} onContextMenu={props.onContextMenu}><button onClick={props.onToggle}>{props.expanded ? 'Collapse mail message' : 'Expand mail message'}</button>{props.onReply && <button onClick={props.onReply}>Reply to provider message</button>}{props.onMoreActions && <button onClick={props.onMoreActions}>Message options</button>}{props.expanded && props.onLoadRemoteImages && <button onClick={props.onLoadRemoteImages}>Load remote images</button>}{props.expanded && <span>{props.message.text}</span>}{props.children}</section> }))
 vi.mock('./components/MailPaneResizer', () => ({
@@ -156,15 +158,229 @@ describe('ConnectedMailView', () => {
     await waitFor(() => expect(api.mail.mail.unreadCounts).toHaveBeenCalledWith(['account']))
   })
 
-  it('loads accounts, labels, grouped conversations, a selected thread, and marks unread mail read', async () => {
+  it('loads accounts, labels, grouped conversations and a selected thread, and marks unread mail read only once the user opens it', async () => {
     renderMail()
     expect(screen.getByText('Loading local mail…')).toBeInTheDocument()
     expect(await screen.findByText('Launch & plans')).toBeInTheDocument()
     expect(screen.getAllByText('Ready & waiting')).toHaveLength(2)
     expect(screen.getByRole('heading', { name: formatMailDateHeading(initialPage.items[0].lastDate) })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Launch & plans' })).toBeInTheDocument()
-    expect(api.mail.mail.action).toHaveBeenCalledWith({ accountId: 'account', threadIds: ['thread-1'], action: 'read', labelId: undefined })
     expect(screen.getAllByText('Project').length).toBeGreaterThanOrEqual(1)
+    // Opening the folder shows the top conversation but leaves it unread.
+    const first = document.querySelector('.message-row') as HTMLElement
+    expect(first).toHaveAttribute('aria-current', 'true')
+    expect(api.mail.mail.action).not.toHaveBeenCalled()
+    fireEvent.click(first)
+    await waitFor(() => expect(api.mail.mail.action).toHaveBeenCalledWith({ accountId: 'account', threadIds: ['thread-1'], action: 'read', labelId: undefined }))
+    // Clicking the conversation that is already open does not mark it read a second time.
+    fireEvent.click(document.querySelector('.message-row')!)
+    expect(api.mail.mail.action).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps every loaded row when the list refreshes in the background and starts over only for a new list', async () => {
+    const user = userEvent.setup()
+    const all = Array.from({ length: 180 }, (_, index) => summary({ id: `bulk-${index}`, subject: `Bulk ${index}`, unread: false, messageCount: 1, lastDate: '2026-08-08T10:00:00Z' }))
+    api.mail.mail.list.mockImplementation(async (query: any) => {
+      const start = query.cursor ? Number(query.cursor) : 0
+      const end = start + query.pageSize
+      return { items: all.slice(start, end), total: all.length, nextCursor: end < all.length ? String(end) : undefined }
+    })
+    const rows = () => document.querySelectorAll('.message-row').length
+    renderMail(); await screen.findByText('Bulk 0')
+    expect(rows()).toBe(50)
+    await waitFor(() => expect(observerCallback).toBeDefined())
+    await act(async () => { observerCallback?.([{ isIntersecting: true }]) })
+    await waitFor(() => expect(rows()).toBe(100))
+    await act(async () => { observerCallback?.([{ isIntersecting: true }]) })
+    await waitFor(() => expect(rows()).toBe(150))
+    fireEvent.click(screen.getByText('Bulk 120').closest('.message-row')!)
+    await waitFor(() => expect(api.mail.mail.thread).toHaveBeenCalledWith('account', 'bulk-120'))
+
+    api.mail.mail.list.mockClear()
+    await act(async () => { emitMail?.({ type: 'mail-changed' }) })
+    await waitFor(() => expect(api.mail.mail.list).toHaveBeenCalledTimes(2))
+    // The IPC serves at most 100 rows a call, so the 150 loaded rows come back in two calls.
+    expect(api.mail.mail.list.mock.calls.map(([query]: any[]) => [query.cursor, query.pageSize])).toEqual([[undefined, 100], ['100', 50]])
+    expect(rows()).toBe(150)
+    expect(screen.queryByText('Loading local mail…')).not.toBeInTheDocument()
+    expect(screen.getByText('Bulk 120').closest('.message-row')).toHaveAttribute('aria-current', 'true')
+    // The scroll loader continues from the refreshed depth.
+    await waitFor(() => expect(document.querySelector('.mail-scroll-sentinel')).toBeInTheDocument())
+    await act(async () => { observerCallback?.([{ isIntersecting: true }]) })
+    await waitFor(() => expect(rows()).toBe(180))
+    expect(api.mail.mail.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: '150', pageSize: 50 }))
+
+    // A different folder is a new list: first page only.
+    api.mail.mail.list.mockClear()
+    await user.click(within(document.querySelector('.context-sidebar')!).getByRole('button', { name: /^Archive/ }))
+    await waitFor(() => expect(api.mail.mail.list).toHaveBeenCalledWith(expect.objectContaining({ folder: 'archive', cursor: undefined, pageSize: 50 })))
+    await waitFor(() => expect(rows()).toBe(50))
+    expect(api.mail.mail.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves to the neighbouring conversation without marking it read when the open one leaves the list', async () => {
+    const user = userEvent.setup()
+    const second = summary({ id: 'thread-2', subject: 'Second conversation', unread: false, messageCount: 1, labelIds: ['INBOX'] })
+    const third = summary({ id: 'thread-4', subject: 'Third conversation', unread: true, messageCount: 1 })
+    pageResult = { items: [summary(), second, third], total: 3 }
+    const reads = () => api.mail.mail.action.mock.calls.filter(([input]: any[]) => input.action === 'read')
+    renderMail(); await screen.findByText('Second conversation')
+    fireEvent.click(screen.getByText('Second conversation').closest('.message-row')!)
+    await waitFor(() => expect(api.mail.mail.thread).toHaveBeenCalledWith('account', 'thread-2'))
+
+    // Archived on another device: the sync removes it from this list.
+    pageResult = { items: [summary(), third], total: 2 }
+    await act(async () => { emitMail?.({ type: 'mail-changed' }) })
+    await waitFor(() => expect(screen.queryByText('Second conversation')).not.toBeInTheDocument())
+    const thirdRow = screen.getByText('Third conversation').closest('.message-row')!
+    await waitFor(() => expect(thirdRow).toHaveAttribute('aria-current', 'true'))
+    await waitFor(() => expect(api.mail.mail.thread).toHaveBeenCalledWith('account', 'thread-4'))
+    expect(reads()).toHaveLength(0)
+
+    // The user's own archive also moves on to the neighbour and leaves it unread.
+    pageResult = { items: [summary()], total: 1 }
+    await user.click(within(document.querySelector('.reader-toolbar')!).getByRole('button', { name: 'Archive' }))
+    await waitFor(() => expect(screen.queryByText('Third conversation')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.querySelector('.message-row')).toHaveAttribute('aria-current', 'true'))
+    expect(reads()).toHaveLength(0)
+
+    // Opening a folder selects its top conversation and still marks nothing read.
+    await user.click(within(document.querySelector('.context-sidebar')!).getByRole('button', { name: /^Starred/ }))
+    await waitFor(() => expect(api.mail.mail.list).toHaveBeenCalledWith(expect.objectContaining({ folder: 'starred' })))
+    expect(reads()).toHaveLength(0)
+    // Opening the automatically selected conversation is what marks it read.
+    fireEvent.keyDown(document.querySelector('.message-row')!, { key: 'Enter' })
+    await waitFor(() => expect(reads()).toEqual([[{ accountId: 'account', threadIds: ['thread-1'], action: 'read', labelId: undefined }]]))
+  })
+
+  it('debounces typed searches into one list request and applies Enter immediately', async () => {
+    const user = userEvent.setup()
+    renderMail(); await screen.findByText('Launch & plans')
+    const input = screen.getByLabelText('Search mail')
+    const searches = () => api.mail.mail.list.mock.calls.map(([query]: any[]) => query.search).filter(Boolean)
+    api.mail.mail.list.mockClear()
+    await user.type(input, 'launch')
+    // The box follows every keystroke while the request waits for typing to settle.
+    expect(input).toHaveValue('launch')
+    expect(searches()).toEqual([])
+    await waitFor(() => expect(searches()).toEqual(['launch']))
+
+    fireEvent.change(input, { target: { value: 'launch plans' } })
+    expect(searches()).toEqual(['launch'])
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(searches()).toEqual(['launch', 'launch plans'])
+    // The pending debounce has nothing left to apply.
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    expect(searches()).toEqual(['launch', 'launch plans'])
+
+    // An invalid query still shows its message at once and never reaches the list.
+    await user.type(input, ' AND')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Add a search term after AND')
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    expect(searches()).toEqual(['launch', 'launch plans'])
+    await waitFor(() => expect(document.querySelectorAll('.message-row')).toHaveLength(0))
+  })
+
+  it('drops a remote-image load that finishes after another conversation was opened', async () => {
+    const user = userEvent.setup()
+    let finishRemote: (value: MailThreadDetail) => void = () => undefined
+    const threadFor = (id: string, text: string): MailThreadDetail => ({ ...detail, id, subject: id === 'thread-2' ? 'Second conversation' : detail.subject, messages: [{ ...detail.messages[0], id: `message-${id}`, threadId: id, text }] })
+    api.mail.mail.thread.mockImplementation(((_account: string, id: string, remote?: boolean) => remote
+      ? new Promise<MailThreadDetail>((resolve) => { finishRemote = resolve })
+      : Promise.resolve(threadFor(id, `Body of ${id}`))) as any)
+    renderMail()
+    expect(await screen.findByText('Body of thread-1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Load remote images' }))
+    expect(api.mail.mail.thread).toHaveBeenCalledWith('account', 'thread-1', true)
+    fireEvent.click(screen.getByText('Second conversation').closest('.message-row')!)
+    expect(await screen.findByText('Body of thread-2')).toBeInTheDocument()
+
+    await act(async () => { finishRemote(threadFor('thread-1', 'Remote body of thread-1')) })
+    expect(screen.queryByText('Remote body of thread-1')).not.toBeInTheDocument()
+    expect(screen.getByText('Body of thread-2')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Second conversation', level: 2 })).toBeInTheDocument()
+    // The newly opened conversation still offers its own remote images.
+    expect(screen.getByRole('button', { name: 'Load remote images' })).toBeInTheDocument()
+  })
+
+  it('keeps the newest draft list when an older draft load finishes late', async () => {
+    const user = userEvent.setup()
+    let finishFirst: (value: MailDraftRecord[]) => void = () => undefined
+    api.mail.drafts.list.mockReset()
+    api.mail.drafts.list.mockImplementationOnce(() => new Promise<MailDraftRecord[]>((resolve) => { finishFirst = resolve }))
+    api.mail.drafts.list.mockResolvedValue([{ ...localDraft, id: 'draft-new', subject: 'Newest draft' }])
+    const onToast = renderMail(); await screen.findByText('Launch & plans')
+    await user.click(screen.getByRole('button', { name: 'Drafts' }))
+    await waitFor(() => expect(api.mail.drafts.list).toHaveBeenCalledTimes(1))
+    await act(async () => { emitMail?.({ type: 'draft-delivery', payload: { id: 'other', status: 'queued' } }) })
+    expect(await screen.findByText('Newest draft')).toBeInTheDocument()
+    await act(async () => { finishFirst([localDraft]) })
+    expect(screen.queryByText('Local draft')).not.toBeInTheDocument()
+    expect(screen.getByText('Newest draft')).toBeInTheDocument()
+    expect(onToast).not.toHaveBeenCalledWith('Drafts could not be loaded')
+  })
+
+  it('reports account-refresh and undo-send failures instead of leaving them unhandled', async () => {
+    const user = userEvent.setup(), onToast = renderMail()
+    await screen.findByText('Launch & plans')
+    await user.click(screen.getByRole('button', { name: /Add mail account/ }))
+    api.mail.accounts.list.mockRejectedValueOnce(new Error('Accounts failed'))
+    await user.click(screen.getByRole('button', { name: 'Finish account' }))
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith('Accounts failed'))
+    api.mail.mail.labels.mockRejectedValueOnce('offline')
+    await user.click(screen.getByRole('button', { name: 'Finish account' }))
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith('The account was added, but its mail could not be loaded'))
+    await user.click(screen.getByRole('button', { name: 'Close setup' }))
+
+    await user.click(within(document.querySelector('.reader-toolbar')!).getByRole('button', { name: 'Reply all' }))
+    await user.click(screen.getByRole('button', { name: 'Queue send' }))
+    api.mail.drafts.get.mockRejectedValueOnce(new Error('Draft lookup failed'))
+    await user.click(screen.getByRole('button', { name: 'Undo Send' }))
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith('Draft lookup failed'))
+    api.mail.drafts.get.mockRejectedValueOnce('offline')
+    await user.click(screen.getByRole('button', { name: 'Undo Send' }))
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith('The send could not be undone'))
+    expect(api.mail.drafts.cancelSend).not.toHaveBeenCalled()
+    expect(screen.getByText('Message will send shortly')).toBeInTheDocument()
+  })
+
+  it('clears the checked conversations after moving them to an inbox tab', async () => {
+    const user = userEvent.setup()
+    const categories = {
+      tabs: vi.fn(async () => ({ tabs: [{ id: 'primary', name: 'Primary', enabled: true, builtIn: true }, { id: 'promotions', name: 'Deals', enabled: true, builtIn: true }] })),
+      saveTabs: vi.fn(), rules: vi.fn(async () => []), saveRule: vi.fn(), deleteRule: vi.fn(),
+      counts: vi.fn(async () => ({ primary: { unread: 1, total: 2 }, promotions: { unread: 0, total: 0 } })),
+      assign: vi.fn(async () => ({ updated: 2, providerOperations: 0 }))
+    }
+    ;(api.mail as any).categories = categories
+    try {
+      renderMail()
+      await screen.findByRole('tablist', { name: 'Inbox categories' })
+      await screen.findByText('Second conversation')
+      await user.click(screen.getByRole('button', { name: 'Select visible conversations' }))
+      expect(screen.getByText('2 selected')).toBeInTheDocument()
+      await user.click(within(document.querySelector('.bulk-mail-toolbar')!).getByRole('button', { name: 'Tab' }))
+      const dialog = await screen.findByRole('dialog', { name: /Move to inbox tab/ })
+      // A refresh while the dialog is open must not lose track of which conversations it was opened for.
+      await act(async () => { emitMail?.({ type: 'mail-changed' }) })
+      await user.click(within(dialog).getByRole('radio', { name: 'Deals' }))
+      await user.click(within(dialog).getByRole('button', { name: 'Move' }))
+      await waitFor(() => expect(categories.assign).toHaveBeenCalledWith({ accountId: 'account', threadIds: ['thread-1', 'thread-2'], category: 'promotions' }))
+      await waitFor(() => expect(document.querySelector('.bulk-mail-toolbar')).toBeNull())
+
+      // Moving one unchecked conversation from its context menu leaves the checked ones alone.
+      fireEvent.click(document.querySelector('.message-row')!, { ctrlKey: true })
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+      fireEvent.contextMenu(screen.getByText('Second conversation').closest('.message-row')!)
+      await user.click(await screen.findByRole('menuitem', { name: 'Move to inbox tab…' }))
+      const single = await screen.findByRole('dialog', { name: /Move to inbox tab/ })
+      await user.click(within(single).getByRole('radio', { name: 'Deals' }))
+      await user.click(within(single).getByRole('button', { name: 'Move' }))
+      await waitFor(() => expect(categories.assign).toHaveBeenLastCalledWith({ accountId: 'account', threadIds: ['thread-2'], category: 'promotions' }))
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+    } finally {
+      delete (api.mail as any).categories
+    }
   })
 
   it('searches, applies advanced filters, selects labels and accounts, and clears them', async () => {
@@ -1059,4 +1275,294 @@ describe('ConnectedMailView', () => {
     expect(screen.getByTitle('Unpin conversation')).toBeInTheDocument()
   })
 
+})
+
+describe('ConnectedMailView composer host and keep-mounted contract', () => {
+  it('renders the composer and Undo Send into the host, reports when it must stay mounted, and turns shortcuts off while inactive', async () => {
+    const user = userEvent.setup()
+    const host = document.createElement('div')
+    document.body.append(host)
+    const keep = vi.fn()
+    const onToast = vi.fn()
+    const ui = (active: boolean) => <ContextMenuProvider><ConnectedMailView onToast={onToast} active={active} composerHost={host} onKeepMountedChange={keep} /></ContextMenuProvider>
+    const view = render(ui(true))
+    await screen.findByText('Launch & plans')
+    await waitFor(() => expect(document.querySelector('.message-row')).toHaveAttribute('aria-current', 'true'))
+    expect(keep).toHaveBeenLastCalledWith(false)
+
+    await user.click(screen.getByRole('button', { name: 'New message' }))
+    const compose = await screen.findByRole('dialog', { name: 'Compose mock' })
+    expect(host).toContainElement(compose)
+    expect(document.querySelector('.mail-workspace')).not.toContainElement(compose)
+    expect(keep).toHaveBeenLastCalledWith(true)
+
+    // Hidden behind another module: the same composer stays where it is and Mail shortcuts do nothing.
+    view.rerender(ui(false))
+    expect(screen.getByRole('dialog', { name: 'Compose mock' })).toBe(compose)
+    const trashed = () => api.mail.mail.action.mock.calls.filter(([input]: any[]) => input.action === 'trash').length
+    fireEvent.keyDown(document.body, { key: 'Delete', code: 'Delete' })
+    await act(async () => { await Promise.resolve() })
+    expect(trashed()).toBe(0)
+
+    // A send queued from there offers Undo Send next to the composer, and still counts as a reason to stay mounted.
+    await user.click(screen.getByRole('button', { name: 'Queue send' }))
+    expect(within(host).getByText('Message will send shortly')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close compose' }))
+    expect(screen.queryByRole('dialog', { name: 'Compose mock' })).not.toBeInTheDocument()
+    expect(keep).toHaveBeenLastCalledWith(true)
+    await user.click(within(host).getByRole('button', { name: 'Dismiss' }))
+    expect(keep).toHaveBeenLastCalledWith(false)
+
+    // Active again: shortcuts work, and Undo Send is back inside the view.
+    view.rerender(ui(true))
+    fireEvent.keyDown(document.body, { key: 'Delete', code: 'Delete' })
+    await waitFor(() => expect(trashed()).toBe(1))
+    keep.mockClear()
+    view.unmount()
+    expect(keep).toHaveBeenCalledWith(false)
+    host.remove()
+  })
+})
+
+describe('ConnectedMailView conversation list windowing', () => {
+  const ROW = 64
+  const HEADING = 32
+  // Ten conversations a day, so the list has a date heading every ten rows.
+  const bulk = (count: number, perDay = 10) => Array.from({ length: count }, (_, index) => summary({ id: `bulk-${index}`, subject: `Bulk ${index}`, unread: false, messageCount: 1, lastDate: new Date(Date.UTC(2026, 6, 30 - Math.floor(index / perDay), 12)).toISOString() }))
+  const serveAll = (items: any[]) => api.mail.mail.list.mockImplementation(async () => ({ items, total: items.length }))
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.message-row')]
+  const subjects = () => rows().map((row) => row.querySelector('.message-subject')!.textContent)
+  const row = (index: number) => screen.queryByText(`Bulk ${index}`, { selector: '.message-subject' })?.closest<HTMLElement>('.message-row') ?? null
+  const spacerHeight = () => [...document.querySelectorAll<HTMLElement>('.message-list-spacer')].reduce((total, spacer) => total + Number.parseFloat(spacer.style.height), 0)
+  const list = () => document.querySelector<HTMLElement>('.message-list')!
+  const scrollTo = (top: number) => act(() => { list().scrollTop = top; fireEvent.scroll(list()) })
+  /** Offset of conversation `index` in a list where nothing has been measured: rows and headings at their estimates. */
+  const offsetOf = (index: number) => index * ROW + (Math.floor(index / 10) + 1) * HEADING
+  let restore: Array<() => void> = []
+
+  /** jsdom has no layout: give the list a viewport, and place the rows container according to the list's scrollTop. */
+  const stubLayout = (viewport: number) => {
+    const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return this.classList.contains('message-list') ? viewport : 0 })
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.classList.contains('message-list-rows') ? -(this.parentElement?.scrollTop ?? 0) : 0
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect
+    })
+    restore.push(() => height.mockRestore(), () => rect.mockRestore())
+  }
+
+  afterEach(() => { for (const undo of restore) undo(); restore = [] })
+
+  it('renders every loaded row when the viewport cannot be measured', async () => {
+    serveAll(bulk(120))
+    renderMail(); await screen.findByText('Bulk 0')
+    expect(rows()).toHaveLength(120)
+    expect(document.querySelector('.message-list-spacer')).toBeNull()
+    expect(document.querySelectorAll('.mail-date-group')).toHaveLength(12)
+  })
+
+  it('mounts only the rows around the viewport and keeps the scroll height with spacers', async () => {
+    stubLayout(640)
+    serveAll(bulk(300))
+    renderMail(); await screen.findByText('Bulk 0')
+    // 640px shows the first heading and ten 64px rows; ten more entries (rows and headings) are kept ready below.
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    expect(rows()).toHaveLength(19)
+    expect(document.querySelectorAll('.mail-date-group')).toHaveLength(2)
+    expect(subjects()[0]).toBe('Bulk 0')
+    expect(row(200)).toBeNull()
+    // Mounted rows are a contiguous run from the top, in order.
+    expect(subjects()).toEqual(rows().map((_, index) => `Bulk ${index}`))
+    // The spacer stands in for exactly the rows and headings that are not mounted.
+    const headings = document.querySelectorAll('.mail-date-group').length
+    expect(spacerHeight()).toBe(300 * ROW + 30 * HEADING - rows().length * ROW - headings * HEADING)
+    // Rows say where they are in the whole list, because their neighbours may not exist in the DOM.
+    const listbox = screen.getByRole('list', { name: 'Conversations' })
+    const items = within(listbox).getAllByRole('listitem')
+    expect(items).toHaveLength(rows().length)
+    expect(items[0]).toHaveAttribute('aria-setsize', '300')
+    expect(items[0]).toHaveAttribute('aria-posinset', '1')
+    expect(items.at(-1)).toHaveAttribute('aria-posinset', String(rows().length))
+  })
+
+  it('moves the window when the list scrolls, keeping the open conversation and the current date heading mounted', async () => {
+    stubLayout(640)
+    const items = bulk(300)
+    serveAll(items)
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    await waitFor(() => expect(row(0)).toHaveAttribute('aria-current', 'true'))
+
+    scrollTo(offsetOf(150))
+    expect(row(150)).not.toBeNull()
+    expect(row(155)).not.toBeNull()
+    expect(row(141)).not.toBeNull()
+    expect(row(20)).toBeNull()
+    expect(row(190)).toBeNull()
+    expect(rows().length).toBeLessThan(40)
+    expect(row(150)!.closest('[role="listitem"]')).toHaveAttribute('aria-posinset', '151')
+    // The open conversation is far above the window but still in the DOM, in order, and still marked current.
+    expect(row(0)).toHaveAttribute('aria-current', 'true')
+    expect(subjects()[0]).toBe('Bulk 0')
+    // The heading of the group at the top of the viewport exists so it can stay stuck there.
+    expect(screen.getByText(formatMailDateHeading(items[150].lastDate), { selector: '.mail-date-group span' })).toBeInTheDocument()
+    // Scroll height is unchanged: spacers cover everything that is not mounted.
+    const headings = document.querySelectorAll('.mail-date-group').length
+    expect(spacerHeight()).toBe(300 * ROW + 30 * HEADING - rows().length * ROW - headings * HEADING)
+
+    // Opening a conversation in the new window makes that one the pinned row instead.
+    fireEvent.click(row(152)!)
+    await waitFor(() => expect(row(152)).toHaveAttribute('aria-current', 'true'))
+    expect(row(0)).toBeNull()
+    scrollTo(0)
+    expect(row(5)).not.toBeNull()
+    expect(row(150)).toBeNull()
+    expect(row(152)).toHaveAttribute('aria-current', 'true')
+    expect(subjects().at(-1)).toBe('Bulk 152')
+  })
+
+  it('keeps the heading of a long date group mounted while its conversations are on screen', async () => {
+    stubLayout(640)
+    // Forty conversations a day: deep inside a group, its heading is far outside the window.
+    const items = bulk(200, 40)
+    serveAll(items)
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    // Conversation 110 is the 31st of the third day; three headings precede it.
+    scrollTo(110 * ROW + 3 * HEADING)
+    expect(row(110)).not.toBeNull()
+    expect(row(99)).toBeNull()
+    const heading = screen.getByText(formatMailDateHeading(items[110].lastDate), { selector: '.mail-date-group span' }).closest('.mail-date-group')!
+    // It sits at its real position: a spacer for the earlier days above it, a spacer for the rest of its day below.
+    expect(heading.previousElementSibling).toHaveClass('message-list-spacer')
+    expect(heading.nextElementSibling).toHaveClass('message-list-spacer')
+    // Above it: conversations 1-79 and the second day's heading (conversation 0 is open, so it is mounted too).
+    expect((heading.previousElementSibling as HTMLElement).style.height).toBe(`${79 * ROW + HEADING}px`)
+    expect((heading.nextElementSibling as HTMLElement).style.height).toBe(`${(110 - 80 - 10) * ROW}px`)
+    // Headings of days that are not on screen are not kept.
+    expect(screen.queryByText(formatMailDateHeading(items[50].lastDate), { selector: '.mail-date-group span' })).toBeNull()
+  })
+
+  it('never unmounts the row that has keyboard focus', async () => {
+    stubLayout(640)
+    serveAll(bulk(300))
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    const focused = row(7)!
+    act(() => focused.focus())
+    expect(document.activeElement).toBe(focused)
+
+    scrollTo(offsetOf(200))
+    expect(row(200)).not.toBeNull()
+    expect(row(12)).toBeNull()
+    expect(row(7)).toBe(focused)
+    expect(document.activeElement).toBe(focused)
+    // Its keyboard commands still work from there.
+    fireEvent.keyDown(focused, { key: 'Enter' })
+    await waitFor(() => expect(focused).toHaveAttribute('aria-current', 'true'))
+
+    // Once focus leaves the list and another conversation is open, the row is released like any other.
+    act(() => screen.getByLabelText('Search mail').focus())
+    fireEvent.click(row(201)!)
+    await waitFor(() => expect(row(201)).toHaveAttribute('aria-current', 'true'))
+    scrollTo(offsetOf(210))
+    expect(row(7)).toBeNull()
+  })
+
+  it('selects a range across rows that are not mounted, and opens context menus on windowed rows', async () => {
+    stubLayout(640)
+    serveAll(bulk(300))
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    fireEvent.click(row(2)!, { ctrlKey: true })
+    expect(row(2)).toHaveAttribute('aria-pressed', 'true')
+    scrollTo(offsetOf(150))
+    expect(row(2)).toBeNull()
+    fireEvent.click(row(151)!, { shiftKey: true })
+    expect(await screen.findByText('150 selected')).toBeInTheDocument()
+    expect(row(145)).toHaveAttribute('aria-pressed', 'true')
+    expect(row(152)).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.contextMenu(row(151)!)
+    expect(await screen.findByRole('menuitem', { name: 'Open conversation' })).toBeInTheDocument()
+  })
+
+  it('keeps loading further pages from the sentinel after the windowed rows', async () => {
+    stubLayout(640)
+    const all = bulk(120)
+    api.mail.mail.list.mockImplementation(async (query: any) => {
+      const start = query.cursor ? Number(query.cursor) : 0
+      const end = start + query.pageSize
+      return { items: all.slice(start, end), total: all.length, nextCursor: end < all.length ? String(end) : undefined }
+    })
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    const sentinel = document.querySelector('.mail-scroll-sentinel')!
+    // The sentinel follows the rows container (and its bottom spacer), so it is reached only at the true end.
+    expect(sentinel.previousElementSibling).toHaveClass('message-list-rows')
+    await waitFor(() => expect(observerCallback).toBeDefined())
+    await act(async () => { observerCallback?.([{ isIntersecting: true }]) })
+    await waitFor(() => expect(api.mail.mail.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: '50', pageSize: 50 })))
+    // The new page lengthened the list without mounting it.
+    await waitFor(() => expect(spacerHeight()).toBeGreaterThan(60 * ROW))
+    expect(rows().length).toBeLessThan(40)
+    scrollTo(offsetOf(95))
+    expect(row(95)).not.toBeNull()
+  })
+
+  it('replaces height estimates with measured heights', async () => {
+    stubLayout(640)
+    const observers: Array<{ callback: (entries: any[]) => void; targets: Set<Element> }> = []
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
+      private readonly record: { callback: (entries: any[]) => void; targets: Set<Element> }
+      constructor(callback: (entries: any[]) => void) { this.record = { callback, targets: new Set() }; observers.push(this.record) }
+      observe(target: Element) { this.record.targets.add(target) }
+      unobserve(target: Element) { this.record.targets.delete(target) }
+      disconnect() { this.record.targets.clear() }
+    } })
+    restore.push(() => { delete (globalThis as any).ResizeObserver })
+    serveAll(bulk(300))
+    renderMail(); await screen.findByText('Bulk 0')
+    await waitFor(() => expect(rows().length).toBeLessThan(40))
+    const before = rows().length
+    const estimated = spacerHeight()
+    // Every mounted row turns out to be twice as tall as the estimate.
+    act(() => {
+      for (const observer of observers) {
+        const entries = [...observer.targets].filter((target) => target.classList.contains('message-thread-stack')).map((target) => ({ target, borderBoxSize: [{ blockSize: 2 * ROW }] }))
+        if (entries.length) observer.callback(entries)
+      }
+    })
+    // Fewer rows fit the viewport, and unmeasured rows are now assumed to be as tall as the measured ones.
+    expect(rows().length).toBeLessThan(before)
+    expect(rows().length).toBeGreaterThanOrEqual(10)
+    const headings = document.querySelectorAll('.mail-date-group').length
+    expect(spacerHeight()).toBe((300 - rows().length) * 2 * ROW + (30 - headings) * HEADING)
+    expect(spacerHeight()).toBeGreaterThan(estimated)
+  })
+})
+
+describe('ConnectedMailView memoized rows', () => {
+  it('does not re-render conversation rows for search typing or an unrelated parent render, and re-renders only the row that changed', async () => {
+    const onToast = vi.fn()
+    const ui = () => <ContextMenuProvider><ConnectedMailView onToast={onToast} /></ContextMenuProvider>
+    pageResult = { items: Array.from({ length: 30 }, (_, index) => summary({ id: `bulk-${index}`, subject: `Bulk ${index}`, unread: false, messageCount: 1 })), total: 30 }
+    const view = render(ui())
+    await screen.findByText('Bulk 0')
+    await screen.findByText('report.pdf')
+    await act(async () => { await Promise.resolve() })
+    const rendered = avatarRenders.count
+    expect(rendered).toBeGreaterThanOrEqual(30)
+
+    // Typing re-renders the view on every keystroke; the debounced query has not fired yet.
+    fireEvent.change(screen.getByLabelText('Search mail'), { target: { value: 'b' } })
+    fireEvent.change(screen.getByLabelText('Search mail'), { target: { value: 'bu' } })
+    expect(avatarRenders.count).toBe(rendered)
+    fireEvent.change(screen.getByLabelText('Search mail'), { target: { value: '' } })
+    // The host re-rendering (a toast, for instance) passes the same props.
+    view.rerender(ui())
+    expect(avatarRenders.count).toBe(rendered)
+    // Checking one conversation re-renders that row only.
+    fireEvent.click(screen.getByText('Bulk 12').closest('.message-row')!, { ctrlKey: true })
+    expect(screen.getByText('Bulk 12').closest('.message-row')).toHaveAttribute('aria-pressed', 'true')
+    expect(avatarRenders.count).toBe(rendered + 1)
+  })
 })

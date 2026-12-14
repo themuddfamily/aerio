@@ -1,29 +1,18 @@
-import ProviderChatWorkspace from '@/features/chat/ProviderChatWorkspace'
 import type { ProviderChatSnapshot } from '@shared/types/provider-chat-types'
 import {
   CalendarDays, CheckCircle2, ChevronRight, Command, ContactRound, HelpCircle, LockKeyhole, Mail,
   MessagesSquare, Moon, NotebookPen, Pin, PinOff, Plus, Search, Settings, Sparkles, Sun, UserRound, X, Zap
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import TitleBar from './TitleBar'
 import { applyTheme as applySavedTheme } from '@shared/settings/themes'
-import SettingsModal from '@/features/settings/components/SettingsModal'
-import DuplicateCleanupModal from './DuplicateCleanupModal'
-import ProfileModal from './ProfileModal'
 import AppProfileSwitcher from './AppProfileSwitcher'
 import AiAssistantLauncher from '@/features/ai/components/AiAssistantLauncher'
-import AppInfoModal from './AppInfoModal'
 import AppLockScreen from './AppLockScreen'
-import CalendarView from '@/features/calendar/CalendarView'
 import MailAgenda from '@/features/mail/components/MailAgenda'
-import ContactsView from '@/features/contacts/ContactsView'
-import TasksView from '@/features/tasks/TasksView'
-import NotesView from '@/features/notes/NotesView'
 import ConnectedMailView from '@/features/mail/ConnectedMailView'
-import ChatView, { type ChatOpenRequest } from '@/features/chat/ChatView'
+import type { ChatOpenRequest } from '@/features/chat/ChatView'
 import type { ChatSnapshot } from '@shared/types/chat-types'
-import CalendarInterchangePanel from '@/features/calendar/components/CalendarInterchangePanel'
-import ContactInterchangePanel from '@/features/contacts/components/ContactInterchangePanel'
 import type { InterchangeSnapshot } from '@shared/types/interchange-types'
 import type { DavSnapshot } from '@shared/types/dav-types'
 import type { Account, AppLockStatus, AppPreferences, AppState, CalendarEvent, Contact, ContactList, ModuleId, RecurrenceEditScope } from '@shared/types/types'
@@ -35,6 +24,25 @@ import { uid, unreadCount } from '@shared/util/domain'
 import { planLocalRecurrenceDelete, planLocalRecurrenceSave, storedEvent, type LocalRecurrencePlan } from '@shared/calendar/recurrence-edit'
 import { useContextMenu } from '@/ui/ContextMenu'
 import { useDialogFocus } from '@/ui/dialog-focus'
+import ErrorBoundary from '@/ui/ErrorBoundary'
+import { subscribeNotices } from './notices'
+
+// Mail is the landing view and stays in the startup chunk. Everything below is fetched the first time it is
+// shown, so the first paint does not pay for views and dialogs the user has not opened yet.
+const CalendarView = lazy(() => import('@/features/calendar/CalendarView'))
+const ContactsView = lazy(() => import('@/features/contacts/ContactsView'))
+const TasksView = lazy(() => import('@/features/tasks/TasksView'))
+const NotesView = lazy(() => import('@/features/notes/NotesView'))
+const ChatView = lazy(() => import('@/features/chat/ChatView'))
+const ProviderChatWorkspace = lazy(() => import('@/features/chat/ProviderChatWorkspace'))
+const CalendarInterchangePanel = lazy(() => import('@/features/calendar/components/CalendarInterchangePanel'))
+const ContactInterchangePanel = lazy(() => import('@/features/contacts/components/ContactInterchangePanel'))
+const SettingsModal = lazy(() => import('@/features/settings/components/SettingsModal'))
+const DuplicateCleanupModal = lazy(() => import('./DuplicateCleanupModal'))
+const ProfileModal = lazy(() => import('./ProfileModal'))
+const AppInfoModal = lazy(() => import('./AppInfoModal'))
+
+const reportBoundaryError = (scope: string) => (error: unknown) => console.error(`[Aerio] ${scope} failed to render:`, error)
 
 const modules: { id: ModuleId; label: string; icon: typeof Mail }[] = [
   { id: 'mail', label: 'Mail', icon: Mail },
@@ -84,6 +92,10 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved')
   const [composeRequest, setComposeRequest] = useState<ComposeRequest>({ id: 0 })
+  // Mail reports an open composer (or a send that can still be undone). While that lasts, Mail stays mounted, hidden,
+  // when another module is shown, and its composer renders into `composerHost`, above every module.
+  const [mailKeepMounted, setMailKeepMounted] = useState(false)
+  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null)
   const [mailSearchRequest, setMailSearchRequest] = useState({ id: 0, query: '' })
   const [mailQuickActions, setMailQuickActions] = useState<MailQuickAction[]>([])
   const [mailQuickActionRequest, setMailQuickActionRequest] = useState({ id: 0, quickActionId: '' })
@@ -152,6 +164,8 @@ export default function App() {
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 2600)
   }, [])
+  // Errors caught outside React (main.tsx global handlers) surface through the same toast.
+  useEffect(() => subscribeNotices(showToast), [showToast])
 
   const loadWorkspace = useCallback(() => {
     if (workspaceLoadStarted.current) return
@@ -462,6 +476,9 @@ export default function App() {
     setQuery('')
   }
 
+  const activeModuleLabel = visibleModules.find((item) => item.id === activeModule)?.label ?? 'Aerio'
+  const mailActive = activeModule === 'mail'
+  const moduleLoading = <div className="view-loading" aria-busy="true" aria-label={`Loading ${activeModuleLabel}`}><span className="loading-line"><i /></span></div>
   const profile = preferences.settings.profile ?? {
     displayName: connectedAccounts[0]?.displayName ?? connectedAccounts[0]?.email ?? 'Aerio user',
     email: connectedAccounts[0]?.email
@@ -571,9 +588,23 @@ export default function App() {
             </button>
           </header>
           <div className="module-content">
-            {activeModule === 'mail' && <div className="mail-with-agenda"><div className="mail-agenda-primary"><ConnectedMailView onToast={showToast} composeRequest={composeRequest} searchRequest={mailSearchRequest} quickActionRequest={mailQuickActionRequest} pinRequest={mailPinRequest} /></div>
+            {/* One boundary per module: a view that throws leaves the rail, the title bar and the other views usable. */}
+            {/* Mail has its own boundary because it can outlive a module switch: with a composer open it stays mounted,
+                hidden and inert, so the message being written is not lost. It unmounts as before once that is closed. */}
+            {(mailActive || mailKeepMounted) && <ErrorBoundary label="Mail" onError={(error) => {
+              reportBoundaryError('Mail')(error)
+              // A failed Mail view has no composer left to keep; let it unmount when the user is elsewhere.
+              setMailKeepMounted(false)
+              if (!mailActive) showToast('Mail ran into a problem and closed the message you were writing')
+            }}>
+            <Suspense fallback={mailActive ? moduleLoading : null}>
+            <div className="mail-with-agenda" hidden={!mailActive} inert={!mailActive}><div className="mail-agenda-primary"><ConnectedMailView onToast={showToast} composeRequest={composeRequest} searchRequest={mailSearchRequest} quickActionRequest={mailQuickActionRequest} pinRequest={mailPinRequest} active={mailActive} composerHost={composerHost} onKeepMountedChange={setMailKeepMounted} /></div>
               {agendaOpen && <MailAgenda events={connectedState.events} calendars={connectedState.accounts} syncing={productivitySyncing} status={productivityMessage} onSync={() => void syncProductivity()} onClose={() => setAgendaVisible(false)} onOpen={(day, event) => { setCalendarOpenRequest((current) => ({ id: (current?.id ?? 0) + 1, day, event })); navigate('calendar') }} />}
-            </div>}
+            </div>
+            </Suspense>
+            </ErrorBoundary>}
+            {!mailActive && <ErrorBoundary key={activeModule} label={activeModuleLabel} onError={reportBoundaryError(activeModuleLabel)}>
+            <Suspense fallback={moduleLoading}>
             {activeModule === 'calendar' && <CalendarView
               openRequest={calendarOpenRequest}
               state={connectedState}
@@ -587,7 +618,7 @@ export default function App() {
               syncing={productivitySyncing}
               sourceMessage={productivityMessage}
               conferenceCalendars={productivity.calendars}
-              interchangePanel={window.aerio.interchange && <CalendarInterchangePanel
+              interchangePanel={window.aerio.interchange && <Suspense fallback={null}><CalendarInterchangePanel
                 api={window.aerio.interchange}
                 snapshot={interchange}
                 calendars={[
@@ -598,7 +629,7 @@ export default function App() {
                 onSnapshot={setInterchange}
                 onSaveProviderEvent={saveProviderEvent}
                 onToast={showToast}
-              />}
+              /></Suspense>}
             />}
             {activeModule === 'contacts' && <ContactsView
               state={connectedState}
@@ -618,24 +649,32 @@ export default function App() {
               onProviderSnapshot={setProductivity}
               historyMail={window.aerio.mail}
               onOpenMessage={(request) => void window.aerio.window.openMessage(request)}
-              interchangePanel={window.aerio.interchange && <ContactInterchangePanel
+              interchangePanel={window.aerio.interchange && <Suspense fallback={null}><ContactInterchangePanel
                 api={window.aerio.interchange}
                 contacts={connectedState.contacts}
                 providerAccounts={providerContactAccounts}
                 onLocalContactsChange={(contacts) => setLocalModules((current) => ({ ...current, contacts }))}
                 onSaveProviderContact={saveProviderContact}
                 onToast={showToast}
-              />}
+              /></Suspense>}
             />}
             {activeModule === 'tasks' && <TasksView state={connectedState} query={query} accounts={connectedAccounts} onChange={updateConnectedLocal} onToast={showToast} />}
             {activeModule === 'notes' && <NotesView state={connectedState} query={query} onChange={updateConnectedLocal} onToast={showToast} />}
             {activeModule === 'chat' && chatAvailable && (window.aerio.providerChat && providerChatSnapshot
               ? <ProviderChatWorkspace api={window.aerio.providerChat} snapshot={providerChatSnapshot} openRequest={providerChatOpenRequest} matrixOpenId={chatOpenRequest?.id} matrixDetail={chatSnapshot?.gate.message} matrix={chatSnapshot?.gate.enabled && window.aerio.chat ? <ChatView chat={window.aerio.chat} snapshot={chatSnapshot} openRequest={chatOpenRequest} onToast={showToast} /> : undefined} onToast={showToast} />
               : chatSnapshot?.gate.enabled && window.aerio.chat ? <ChatView chat={window.aerio.chat} snapshot={chatSnapshot} openRequest={chatOpenRequest} onToast={showToast} /> : null)}
+            </Suspense>
+            </ErrorBoundary>}
           </div>
         </main>
       </div>
 
+      {/* The mail composer renders here (a portal from the Mail view), so it stays on screen over any module. */}
+      <div ref={setComposerHost} className="mail-composer-host" />
+
+      {/* Dialogs load on demand and fail on their own: closing a broken one returns to the working app. */}
+      <ErrorBoundary variant="overlay" label="This window" onError={reportBoundaryError('A dialog')} onDismiss={() => { setProfileOpen(false); setSettingsOpen(false); setDuplicatesOpen(false); setInfoOpen(undefined) }}>
+      <Suspense fallback={null}>
       {profileOpen && <ProfileModal profile={profile} onSave={(nextProfile) => setPreferences({ ...preferences, settings: { ...preferences.settings, profile: nextProfile } })} onClose={() => setProfileOpen(false)} onToast={showToast} />}
       {settingsOpen && <SettingsModal preferences={preferences} onChange={setPreferences} onLocalDataRestored={applyLocalSnapshot}
         onLocalDataRestoreStart={() => { localRestoreActive.current = true; clearTimeout(localSaveTimer.current) }}
@@ -644,6 +683,8 @@ export default function App() {
         onClose={() => setSettingsOpen(false)} />}
       {duplicatesOpen && <DuplicateCleanupModal onClose={() => setDuplicatesOpen(false)} />}
       {infoOpen && <AppInfoModal kind={infoOpen} onClose={() => setInfoOpen(undefined)} />}
+      </Suspense>
+      </ErrorBoundary>
       {commandsOpen && (
         <div className="command-backdrop" onMouseDown={(event) => { if (event.currentTarget === event.target) setCommandsOpen(false) }}>
           <section ref={commandDialogRef} className="command-palette" role="dialog" aria-modal="true" aria-label="Command palette" tabIndex={-1}>

@@ -2,11 +2,15 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextMenuProvider } from '@/ui/ContextMenu'
 import type { AppPreferences, CalendarEvent } from '@shared/types/types'
 import type { LocalModuleSnapshot, ProductivitySnapshot } from '@shared/types/productivity-types'
 import App from './App'
+import { publishNotice } from './notices'
+
+const crash = vi.hoisted(() => ({ notes: false, profile: false }))
+const mailMock = vi.hoisted(() => ({ unmounts: 0, crashWhenHidden: false }))
 
 vi.mock('./TitleBar', () => ({ default: ({ children }: any) => <div data-testid="title-bar">{children}</div> }))
 vi.mock('@/features/settings/components/SettingsModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Settings mock"><button onClick={() => props.onChange({ ...props.preferences, settings: { ...props.preferences.settings, density: 'compact' } })}>Change density</button><button onClick={async () => {
@@ -14,13 +18,26 @@ vi.mock('@/features/settings/components/SettingsModal', () => ({ default: (props
   try { const snapshot = await api.productivity.importLocalData(); if (snapshot) props.onLocalDataRestored?.(snapshot) }
   finally { props.onLocalDataRestoreEnd?.() }
 }}>Restore fixture</button><button onClick={props.onClose}>Close settings</button></div> }))
-vi.mock('./ProfileModal', () => ({ default: (props: any) => <div role="dialog" aria-label="Profile mock"><span>{props.profile.displayName}</span><button onClick={() => props.onSave({ displayName: 'Saved Person', email: 'saved@example.test' })}>Save profile</button><button onClick={props.onClose}>Close profile</button></div> }))
-vi.mock('@/features/mail/ConnectedMailView', () => ({ default: (props: any) => <section aria-label="Mail mock"><span>Compose {props.composeRequest.id}:{props.composeRequest.initialTo ?? ''}</span><span>Quick {props.quickActionRequest?.id}:{props.quickActionRequest?.quickActionId}</span><span>Pin {props.pinRequest?.id}:{props.pinRequest?.action}</span><button onClick={() => props.onToast('Mail says hello')}>Mail toast</button></section> }))
+vi.mock('./ProfileModal', () => ({ default: (props: any) => { if (crash.profile) throw new Error('Profile dialog exploded'); return <div role="dialog" aria-label="Profile mock"><span>{props.profile.displayName}</span><button onClick={() => props.onSave({ displayName: 'Saved Person', email: 'saved@example.test' })}>Save profile</button><button onClick={props.onClose}>Close profile</button></div> } }))
+// The mock follows the real view's keep-mounted contract: it reports an open composer and renders it into the host App provides.
+vi.mock('@/features/mail/ConnectedMailView', async () => {
+  const { useEffect, useState } = await import('react')
+  const { createPortal } = await import('react-dom')
+  return { default: (props: any) => {
+    const [composing, setComposing] = useState(false)
+    const { onKeepMountedChange } = props
+    useEffect(() => { onKeepMountedChange?.(composing) }, [composing, onKeepMountedChange])
+    useEffect(() => () => { mailMock.unmounts += 1; onKeepMountedChange?.(false) }, [onKeepMountedChange])
+    if (mailMock.crashWhenHidden && !props.active) throw new Error('Mail view exploded')
+    const composer = composing && <div role="dialog" aria-label="Composer mock"><input aria-label="Message body" /><button onClick={() => setComposing(false)}>Close composer</button></div>
+    return <section aria-label="Mail mock" data-active={String(props.active)}><span>Compose {props.composeRequest.id}:{props.composeRequest.initialTo ?? ''}</span><span>Quick {props.quickActionRequest?.id}:{props.quickActionRequest?.quickActionId}</span><span>Pin {props.pinRequest?.id}:{props.pinRequest?.action}</span><button onClick={() => props.onToast('Mail says hello')}>Mail toast</button><button onClick={() => setComposing(true)}>Open composer</button>{composer && (props.composerHost ? createPortal(composer, props.composerHost) : composer)}</section>
+  } }
+})
 vi.mock('@/features/calendar/CalendarView', () => ({ default: (props: any) => <section aria-label="Calendar mock"><span>Calendar query:{props.query}</span><span>{props.sourceMessage}</span><span>Writable:{[...props.writableCalendarIds].join(',')}</span><button onClick={() => void props.onSync()}>Sync calendar</button><button onClick={() => void props.onEnableEditing()}>Enable editing</button><button onClick={() => void props.onSaveProviderEvent(providerEvent, false)}>Create provider event</button><button onClick={() => void props.onSaveProviderEvent(providerEvent, true)}>Update provider event</button><button onClick={() => void props.onDeleteProviderEvent(providerEvent)}>Delete provider event</button></section> }))
 vi.mock('@/features/contacts/ContactsView', () => ({ default: (props: any) => <section aria-label="Contacts mock"><span>Contacts query:{props.query}</span><button onClick={() => props.onCompose('ada@example.test')}>Email Ada</button><button onClick={() => void props.onSync()}>Sync contacts</button><button onClick={() => void props.onEnableEditing()}>Enable contact editing</button><button onClick={() => void props.onSaveProviderContact(props.providerAccounts[0].id, productivity.contacts[0], false)}>Create provider contact</button><button onClick={() => void props.onSaveProviderContact(props.providerAccounts[0].id, productivity.contacts[0], true)}>Update provider contact</button><button onClick={() => void props.onDeleteProviderContact(productivity.contacts[0].id)}>Delete provider contact</button></section> }))
 vi.mock('@/features/tasks/TasksView', () => ({ default: (props: any) => <section aria-label="Tasks mock"><button onClick={() => props.onChange({ ...props.state, tasks: [...props.state.tasks, { id: 'task-2', listId: 'inbox', title: 'Added task', priority: 'normal', completed: false, subtasks: [] }] })}>Change tasks</button><button onClick={() => props.onToast('Task toast')}>Task toast</button></section> }))
 vi.mock('@/features/chat/ChatView', () => ({ default: (props: any) => <section aria-label="Chat mock"><span>Rooms:{props.snapshot.rooms.length}</span><span>Open:{props.openRequest?.roomId ?? ''}</span></section> }))
-vi.mock('@/features/notes/NotesView', () => ({ default: (props: any) => <section aria-label="Notes mock"><button onClick={() => props.onChange({ ...props.state, notes: [...props.state.notes, { id: 'note-2', folder: 'Notes', title: 'Added note', content: '', tags: [], pinned: false, archived: false, updatedAt: '2026-08-08T10:00:00Z' }] })}>Change notes</button></section> }))
+vi.mock('@/features/notes/NotesView', () => ({ default: (props: any) => { if (crash.notes) throw new Error('Notes view exploded'); return <section aria-label="Notes mock"><button onClick={() => props.onChange({ ...props.state, notes: [...props.state.notes, { id: 'note-2', folder: 'Notes', title: 'Added note', content: '', tags: [], pinned: false, archived: false, updatedAt: '2026-08-08T10:00:00Z' }] })}>Change notes</button></section> } }))
 
 const preferences: AppPreferences = {
   schemaVersion: 1,
@@ -150,13 +167,13 @@ describe('App Chat gate', () => {
     const button = await screen.findByRole('button', { name: 'Chat' })
     expect(button).toHaveTextContent('4')
     await user.click(button)
-    expect(screen.getByRole('region', { name: 'Chat mock' })).toHaveTextContent('Rooms:2')
+    expect(await screen.findByRole('region', { name: 'Chat mock' })).toHaveTextContent('Rooms:2')
     await user.click(screen.getByRole('button', { name: 'Mail' }))
     fireEvent.keyDown(window, { key: '6', ctrlKey: true })
-    expect(screen.getByRole('region', { name: 'Chat mock' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Chat mock' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Mail' }))
     act(() => chat.emit({ type: 'open-room', accountId: 'chat-1', roomId: '!r:example.org' }))
-    expect(screen.getByRole('region', { name: 'Chat mock' })).toHaveTextContent('Open:!r:example.org')
+    expect(await screen.findByRole('region', { name: 'Chat mock' })).toHaveTextContent('Open:!r:example.org')
     // A pushed snapshot that closes the gate removes the module again.
     act(() => chat.emit({ type: 'snapshot', snapshot: { gate: chatGate(false), accounts: [], rooms: [], verifications: [] } }))
     expect(screen.queryByRole('button', { name: 'Chat' })).not.toBeInTheDocument()
@@ -196,7 +213,13 @@ describe('App', () => {
     await screen.findByRole('region', { name: 'Mail mock' })
     await act(() => new Promise((resolve) => setTimeout(resolve, 450)))
     expect(api.productivity.saveLocal).not.toHaveBeenCalled()
+    // Tasks and Settings load on demand; fetch both first so the edit and the restore below stay synchronous.
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await screen.findByRole('dialog', { name: 'Settings mock' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Settings mock' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Tasks' }))
+    await screen.findByRole('region', { name: 'Tasks mock' })
     // Edit and start the restore synchronously so the edit is still pending (inside the save debounce) when the restore begins.
     act(() => {
       fireEvent.click(screen.getByRole('button', { name: 'Change tasks' }))
@@ -224,24 +247,24 @@ describe('App', () => {
     await waitFor(() => expect(api.savePreferences).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ theme: 'light' }) })), { timeout: 1200 })
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
-    await user.click(screen.getByRole('button', { name: 'Change density' }))
+    await user.click(await screen.findByRole('button', { name: 'Change density' }))
     expect(document.documentElement.dataset.density).toBe('compact')
     await user.click(screen.getByRole('button', { name: 'Close settings' }))
 
     await user.click(screen.getByRole('button', { name: 'Profile: Google User' }))
-    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+    await user.click(await screen.findByRole('button', { name: 'Save profile' }))
     expect(screen.getByRole('button', { name: 'Profile: Saved Person' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Close profile' }))
+    await user.click(await screen.findByRole('button', { name: 'Close profile' }))
 
     await user.click(screen.getByRole('button', { name: 'Tasks' }))
-    await user.click(screen.getByRole('button', { name: 'Change tasks' }))
+    await user.click(await screen.findByRole('button', { name: 'Change tasks' }))
     await waitFor(() => expect(api.productivity.saveLocal).toHaveBeenCalledWith(expect.objectContaining({ tasks: expect.arrayContaining([expect.objectContaining({ id: 'task-2' })]) })), { timeout: 1200 })
     await user.click(screen.getByRole('button', { name: 'Notes' }))
-    await user.click(screen.getByRole('button', { name: 'Change notes' }))
+    await user.click(await screen.findByRole('button', { name: 'Change notes' }))
     await waitFor(() => expect(api.productivity.saveLocal).toHaveBeenCalledWith(expect.objectContaining({ notes: expect.arrayContaining([expect.objectContaining({ id: 'note-2' })]) })), { timeout: 1200 })
 
     await user.click(screen.getByRole('button', { name: 'What’s new' }))
-    expect(screen.getByRole('dialog', { name: 'What’s new in Aerio' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'What’s new in Aerio' })).toBeInTheDocument()
   })
 
   it('supports command search, keyboard navigation, module shortcuts, compose commands, and context menus', async () => {
@@ -254,11 +277,11 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: /Search Mail for “calendar”/ })).toBeInTheDocument()
     fireEvent.keyDown(screen.getByPlaceholderText('Search Aerio…'), { key: 'ArrowDown' })
     fireEvent.keyDown(screen.getByPlaceholderText('Search Aerio…'), { key: 'Enter' })
-    expect(screen.getByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
     expect(palette).not.toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: '3', ctrlKey: true })
-    await user.click(screen.getByRole('button', { name: 'Email Ada' }))
+    await user.click(await screen.findByRole('button', { name: 'Email Ada' }))
     expect(screen.getByRole('region', { name: 'Mail mock' })).toHaveTextContent('Compose 1:ada@example.test')
     fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
     expect(screen.getByRole('region', { name: 'Mail mock' })).toHaveTextContent('Compose 2:')
@@ -310,18 +333,18 @@ describe('App', () => {
     expect(screen.getByText(/Last synchronized/)).toBeInTheDocument()
     expect(screen.getByText('Writable:calendar-1')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Sync calendar' }))
+    await user.click(await screen.findByRole('button', { name: 'Sync calendar' }))
     await waitFor(() => expect(api.productivity.sync).toHaveBeenCalledWith('gmail'))
     expect(api.productivity.sync).toHaveBeenCalledWith('microsoft')
     expect(await screen.findByRole('status')).toHaveTextContent('Calendar and Contacts synchronized')
 
-    await user.click(screen.getByRole('button', { name: 'Enable editing' }))
+    await user.click(await screen.findByRole('button', { name: 'Enable editing' }))
     await waitFor(() => expect(api.mail.accounts.reconnect).toHaveBeenCalledWith('gmail'))
     expect(screen.getByRole('status')).toHaveTextContent('Google Calendar editing enabled')
 
-    await user.click(screen.getByRole('button', { name: 'Create provider event' }))
-    await user.click(screen.getByRole('button', { name: 'Update provider event' }))
-    await user.click(screen.getByRole('button', { name: 'Delete provider event' }))
+    await user.click(await screen.findByRole('button', { name: 'Create provider event' }))
+    await user.click(await screen.findByRole('button', { name: 'Update provider event' }))
+    await user.click(await screen.findByRole('button', { name: 'Delete provider event' }))
     await waitFor(() => expect(api.productivity.createEvent).toHaveBeenCalledWith(providerEvent))
     expect(api.productivity.updateEvent).toHaveBeenCalledWith(providerEvent)
     expect(api.productivity.deleteEvent).toHaveBeenCalledWith('event-1')
@@ -331,13 +354,13 @@ describe('App', () => {
     const user = userEvent.setup()
     renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
     await user.click(screen.getByRole('button', { name: 'Contacts' }))
-    await user.click(screen.getByRole('button', { name: 'Enable contact editing' }))
+    await user.click(await screen.findByRole('button', { name: 'Enable contact editing' }))
     await waitFor(() => expect(api.mail.accounts.reconnect).toHaveBeenCalledWith('gmail'))
     expect(screen.getByRole('status')).toHaveTextContent('Google Contacts editing enabled')
 
-    await user.click(screen.getByRole('button', { name: 'Create provider contact' }))
-    await user.click(screen.getByRole('button', { name: 'Update provider contact' }))
-    await user.click(screen.getByRole('button', { name: 'Delete provider contact' }))
+    await user.click(await screen.findByRole('button', { name: 'Create provider contact' }))
+    await user.click(await screen.findByRole('button', { name: 'Update provider contact' }))
+    await user.click(await screen.findByRole('button', { name: 'Delete provider contact' }))
     await waitFor(() => expect(api.productivity.createContact).toHaveBeenCalledWith('gmail', productivity.contacts[0]))
     expect(api.productivity.updateContact).toHaveBeenCalledWith(productivity.contacts[0])
     expect(api.productivity.deleteContact).toHaveBeenCalledWith('contact-1')
@@ -348,10 +371,10 @@ describe('App', () => {
     accountResults = [{ ...gmailAccount, id: 'imap', provider: 'imap', email: 'me@imap.test' }]
     renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
     await user.click(screen.getByRole('button', { name: 'Calendar' }))
-    await user.click(screen.getByRole('button', { name: 'Sync calendar' }))
+    await user.click(await screen.findByRole('button', { name: 'Sync calendar' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Connect Google or Microsoft')
     await user.click(screen.getByRole('button', { name: 'Calendar' }))
-    await user.click(screen.getByRole('button', { name: 'Enable editing' }))
+    await user.click(await screen.findByRole('button', { name: 'Enable editing' }))
     expect(screen.getByRole('status')).toHaveTextContent('Connect Google or Microsoft')
   })
 
@@ -363,7 +386,7 @@ describe('App', () => {
     })
     renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
     await user.click(screen.getByRole('button', { name: 'Calendar' }))
-    await user.click(screen.getByRole('button', { name: 'Sync calendar' }))
+    await user.click(await screen.findByRole('button', { name: 'Sync calendar' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Some provider data could not synchronize: Google calendar unavailable')
     expect(api.productivity.snapshot).toHaveBeenCalledTimes(3)
   })
@@ -377,7 +400,7 @@ describe('App', () => {
     expect(screen.getByRole('status')).toHaveTextContent('preferences unavailable')
     api.productivity.saveLocal.mockRejectedValueOnce(new Error('local storage unavailable'))
     await user.click(screen.getByRole('button', { name: 'Tasks' }))
-    await user.click(screen.getByRole('button', { name: 'Change tasks' }))
+    await user.click(await screen.findByRole('button', { name: 'Change tasks' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Local Tasks or Notes could not be saved'), { timeout: 1200 })
   })
 
@@ -387,13 +410,13 @@ describe('App', () => {
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Settings' }))
     await user.click(screen.getByRole('menuitem', { name: 'Open settings' }))
-    expect(screen.getByRole('dialog', { name: 'Settings mock' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Settings mock' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close settings' }))
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Profile: Google User' }))
     await user.click(screen.getByRole('menuitem', { name: 'Open profile' }))
-    expect(screen.getByRole('dialog', { name: 'Profile mock' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Close profile' }))
+    expect(await screen.findByRole('dialog', { name: 'Profile mock' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Close profile' }))
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Toggle theme' }))
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'System theme' }))
@@ -442,12 +465,12 @@ describe('App', () => {
     const user = userEvent.setup()
     renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
     await user.click(screen.getByRole('button', { name: 'Contacts' }))
-    await user.click(screen.getByRole('button', { name: 'Sync contacts' }))
+    await user.click(await screen.findByRole('button', { name: 'Sync contacts' }))
     expect(await screen.findByRole('status')).toHaveTextContent('me@gmail.test could not synchronize')
 
     api.mail.accounts.reconnect.mockRejectedValueOnce('offline')
     await user.click(screen.getByRole('button', { name: 'Calendar' }))
-    await user.click(screen.getByRole('button', { name: 'Enable editing' }))
+    await user.click(await screen.findByRole('button', { name: 'Enable editing' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Calendar editing could not be enabled')
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
@@ -532,7 +555,7 @@ describe('Mail agenda integration', () => {
     expect(screen.queryByRole('complementary', { name: 'Daily agenda' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Toggle daily agenda' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open day in Calendar' }))
-    expect(screen.getByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
     window.localStorage.removeItem('aerio.mail.dailyAgenda')
     if (descriptor) Object.defineProperty(window, 'localStorage', descriptor)
   })
@@ -584,5 +607,163 @@ describe('Applying synchronized preferences', () => {
       await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
       await waitFor(() => expect(api.savePreferences).toHaveBeenCalledWith(next))
     } finally { delete (api as typeof api & { settingsSync?: unknown }).settingsSync }
+  })
+})
+
+describe('Failure containment and on-demand views', () => {
+  afterEach(() => { crash.notes = false; crash.profile = false; vi.restoreAllMocks() })
+
+  it('keeps the shell and the other views working when one view throws, and recovers with Try again', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    crash.notes = true
+    await user.click(screen.getByRole('button', { name: 'Notes' }))
+    const fallback = await screen.findByRole('alert')
+    expect(fallback).toHaveClass('error-fallback', 'panel')
+    expect(screen.getByRole('heading', { name: 'Notes ran into a problem' })).toBeInTheDocument()
+    expect(screen.getByText('Error details').closest('details')).not.toHaveAttribute('open')
+    expect(logged).toHaveBeenCalledWith('[Aerio] Notes failed to render:', expect.objectContaining({ message: 'Notes view exploded' }))
+    // Navigation, the title bar and the toast live outside the failed view.
+    expect(screen.getByRole('navigation', { name: 'Aerio modules' })).toBeInTheDocument()
+    expect(screen.getByTestId('title-bar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mail' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Mail mock' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Tasks' }))
+    expect(await screen.findByRole('region', { name: 'Tasks mock' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Notes' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    crash.notes = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('region', { name: 'Notes mock' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('contains a dialog that throws and returns to the working view when it is closed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    crash.profile = true
+    await user.click(screen.getByRole('button', { name: /^Profile:/ }))
+    expect(await screen.findByRole('alert')).toHaveClass('error-fallback', 'overlay')
+    expect(screen.getByRole('region', { name: 'Mail mock' })).toBeInTheDocument()
+    crash.profile = false
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Profile mock' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Mail mock' })).toBeInTheDocument()
+  })
+
+  it('shows notices published from outside React in the toast', async () => {
+    renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    let delivered = false
+    act(() => { delivered = publishNotice('Something went wrong in the background. Aerio is still running.') })
+    expect(delivered).toBe(true)
+    expect(screen.getByRole('status')).toHaveTextContent('Something went wrong in the background. Aerio is still running.')
+  })
+
+  it('stops delivering notices once the application unmounts', async () => {
+    const view = renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    view.unmount()
+    expect(publishNotice('Nobody is listening')).toBe(false)
+  })
+})
+
+describe('Mail composer across module switches', () => {
+  beforeEach(() => { mailMock.unmounts = 0; mailMock.crashWhenHidden = false })
+  afterEach(() => { mailMock.crashWhenHidden = false; vi.restoreAllMocks() })
+
+  const openComposer = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    await user.click(screen.getByRole('button', { name: 'Open composer' }))
+    await user.type(screen.getByRole('textbox', { name: 'Message body' }), 'Half-written reply')
+  }
+
+  it('renders the composer outside the Mail view so it can stay on screen', async () => {
+    const user = userEvent.setup()
+    await openComposer(user)
+    const composer = screen.getByRole('dialog', { name: 'Composer mock' })
+    expect(composer.closest('.mail-composer-host')).not.toBeNull()
+    expect(composer.closest('.mail-with-agenda')).toBeNull()
+    expect(composer.closest('.module-content')).toBeNull()
+  })
+
+  it('keeps an open composer and its content when the module changes by the rail or by shortcut, with Mail hidden and inert', async () => {
+    const user = userEvent.setup()
+    await openComposer(user)
+    const composer = screen.getByRole('dialog', { name: 'Composer mock' })
+    const body = screen.getByRole('textbox', { name: 'Message body' })
+
+    await user.click(screen.getByRole('button', { name: 'Calendar' }))
+    expect(await screen.findByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
+    // The same composer element, still accessible and still holding what was typed.
+    expect(screen.getByRole('dialog', { name: 'Composer mock' })).toBe(composer)
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toBe(body)
+    expect(body).toHaveValue('Half-written reply')
+    await user.type(body, ' continued')
+    expect(body).toHaveValue('Half-written reply continued')
+    // Mail is still mounted, but hidden, inert and told it is inactive (its shortcuts are off).
+    expect(screen.queryByRole('region', { name: 'Mail mock' })).not.toBeInTheDocument()
+    const mail = screen.getByRole('region', { name: 'Mail mock', hidden: true })
+    expect(mail).toHaveAttribute('data-active', 'false')
+    expect(mail.closest('.mail-with-agenda')).toHaveAttribute('hidden')
+    expect(mail.closest('.mail-with-agenda')).toHaveAttribute('inert')
+    expect(mailMock.unmounts).toBe(0)
+
+    // A global module shortcut switches underneath the composer without closing it.
+    fireEvent.keyDown(window, { key: '4', ctrlKey: true })
+    expect(await screen.findByRole('region', { name: 'Tasks mock' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Calendar mock' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Composer mock' })).toBe(composer)
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toHaveValue('Half-written reply continued')
+    expect(mailMock.unmounts).toBe(0)
+
+    // Coming back shows the same Mail instance again.
+    await user.click(screen.getByRole('button', { name: 'Mail' }))
+    expect(screen.getByRole('region', { name: 'Mail mock' })).toBe(mail)
+    expect(mail).toHaveAttribute('data-active', 'true')
+    expect(mail.closest('.mail-with-agenda')).not.toHaveAttribute('hidden')
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toHaveValue('Half-written reply continued')
+    expect(mailMock.unmounts).toBe(0)
+  })
+
+  it('unmounts Mail as before once the composer is closed over another module', async () => {
+    const user = userEvent.setup()
+    await openComposer(user)
+    await user.click(screen.getByRole('button', { name: 'Notes' }))
+    expect(await screen.findByRole('region', { name: 'Notes mock' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Mail mock', hidden: true })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Close composer' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Mail mock', hidden: true })).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog', { name: 'Composer mock' })).not.toBeInTheDocument()
+    expect(mailMock.unmounts).toBe(1)
+    expect(screen.getByRole('region', { name: 'Notes mock' })).toBeInTheDocument()
+  })
+
+  it('still unmounts Mail on a module switch when no composer is open', async () => {
+    const user = userEvent.setup()
+    renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
+    await user.click(screen.getByRole('button', { name: 'Calendar' }))
+    expect(await screen.findByRole('region', { name: 'Calendar mock' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Mail mock', hidden: true })).not.toBeInTheDocument()
+    expect(mailMock.unmounts).toBe(1)
+  })
+
+  it('contains a hidden Mail view that throws: the other module keeps working and Mail is dropped', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    await openComposer(user)
+    mailMock.crashWhenHidden = true
+    await user.click(screen.getByRole('button', { name: 'Tasks' }))
+    expect(await screen.findByRole('region', { name: 'Tasks mock' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(logged).toHaveBeenCalledWith('[Aerio] Mail failed to render:', expect.objectContaining({ message: 'Mail view exploded' }))
+    expect(screen.queryByRole('region', { name: 'Mail mock', hidden: true })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Mail ran into a problem')
+    mailMock.crashWhenHidden = false
+    await user.click(screen.getByRole('button', { name: 'Mail' }))
+    expect(await screen.findByRole('region', { name: 'Mail mock' })).toBeInTheDocument()
   })
 })
