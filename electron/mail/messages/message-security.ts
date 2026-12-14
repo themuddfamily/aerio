@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html'
 import type { MailRemoteContentReport } from '@shared/types/mail-types'
+import { MESSAGE_PLACEHOLDER_CLASSES } from '@shared/mail/message-placeholder-classes'
 import { describeTrackingReasons } from '@shared/mail/tracking-reasons'
 import { classifyTrackingImage, RemoteContentRecorder, type TrackingClassification } from './tracking-protection'
 
@@ -12,11 +13,11 @@ const imageDimension = (value: string | undefined, maximum: number) => {
 }
 
 /**
- * Class names the sanitizer itself emits on blocked-image placeholders. Sender
- * supplied classes are always removed, because message markup is rendered
+ * Class names the sanitizer itself emits on blocked-image placeholders (one list, shared with the renderer).
+ * Sender supplied classes are always removed, because message markup is rendered
  * inside the app document where application styles would otherwise apply.
  */
-const GENERATED_PLACEHOLDER_CLASSES = ['remote-image-blocked', 'remote-image-compact', 'remote-image-tracker', 'remote-image-proportional']
+const GENERATED_PLACEHOLDER_CLASSES = [...MESSAGE_PLACEHOLDER_CLASSES]
 
 type ImageSource =
   | { kind: 'remote'; url: string }

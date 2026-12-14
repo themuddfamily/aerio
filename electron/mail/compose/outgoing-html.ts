@@ -18,6 +18,53 @@ export interface OutgoingHtml {
 }
 
 /**
+ * The composer allowlist as sanitize-html options, shared by everything that filters composed HTML in the
+ * main process (outgoing mail here, stored drafts in draft-html.ts). `image` settles the attributes of each
+ * `<img>` in place; an image left without a `src` is dropped. `anchor` may do the same for links.
+ */
+export function composerSanitizeOptions(
+  imageSchemes: string[],
+  image: (attribs: sanitizeHtml.Attributes) => void,
+  anchor?: { attributes: string[]; settle(attribs: sanitizeHtml.Attributes): void }
+): sanitizeHtml.IOptions {
+  return {
+    allowedTags: RICH_TEXT_TAGS,
+    allowedAttributes: {
+      ...RICH_TEXT_ATTRIBUTES,
+      ...(anchor ? { a: [...RICH_TEXT_ATTRIBUTES.a, ...anchor.attributes] } : {}),
+      '*': ['style', 'dir', ...COMPOSER_MARKER_ATTRIBUTES]
+    },
+    allowedSchemes: ['http', 'https', 'mailto'],
+    allowedSchemesByTag: { img: imageSchemes },
+    allowProtocolRelative: false,
+    // Supported at runtime but missing from the bundled typings; keeps marker attributes as `=""`.
+    ...({ allowedEmptyAttributes: ['alt', ...COMPOSER_MARKER_ATTRIBUTES] } as sanitizeHtml.IOptions),
+    disallowedTagsMode: 'discard',
+    nonTextTags: ['script', 'style', 'textarea', 'option', 'noscript', 'title', 'head', 'xml'],
+    // Style is filtered by the shared allowlist rather than sanitize-html's CSS parser.
+    parseStyleAttributes: false,
+    transformTags: {
+      '*': (tagName, attribs) => {
+        const next: sanitizeHtml.Attributes = { ...attribs }
+        if (next.style !== undefined) {
+          const style = sanitizeStyle(next.style)
+          if (style) next.style = style
+          else delete next.style
+        }
+        if (tagName === 'a') {
+          if (next.href !== undefined && !isAllowedLink(next.href)) delete next.href
+          anchor?.settle(next)
+        }
+        if (tagName === 'img') image(next)
+        return { tagName, attribs: next }
+      }
+    },
+    // An image without a source it may carry has nothing to show.
+    exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src
+  }
+}
+
+/**
  * Sanitizes composed HTML for delivery and turns every embedded
  * `data:image/...` into a Content-ID part. Remote and file images are removed:
  * a sent message only references images it carries itself.
@@ -41,41 +88,11 @@ export function prepareOutgoingHtml(html: string): OutgoingHtml {
     images.push(part)
     return contentId
   }
-  const safe = sanitizeHtml(html, {
-    allowedTags: RICH_TEXT_TAGS,
-    allowedAttributes: {
-      ...RICH_TEXT_ATTRIBUTES,
-      '*': ['style', 'dir', ...COMPOSER_MARKER_ATTRIBUTES]
-    },
-    allowedSchemes: ['http', 'https', 'mailto'],
-    allowedSchemesByTag: { img: ['cid'] },
-    allowProtocolRelative: false,
-    // Supported at runtime but missing from the bundled typings; keeps marker attributes as `=""`.
-    ...({ allowedEmptyAttributes: ['alt', ...COMPOSER_MARKER_ATTRIBUTES] } as sanitizeHtml.IOptions),
-    disallowedTagsMode: 'discard',
-    nonTextTags: ['script', 'style', 'textarea', 'option', 'noscript', 'title', 'head', 'xml'],
-    // Style is filtered by the shared allowlist rather than sanitize-html's CSS parser.
-    parseStyleAttributes: false,
-    transformTags: {
-      '*': (tagName, attribs) => {
-        const next: sanitizeHtml.Attributes = { ...attribs }
-        if (next.style !== undefined) {
-          const style = sanitizeStyle(next.style)
-          if (style) next.style = style
-          else delete next.style
-        }
-        if (tagName === 'a' && next.href !== undefined && !isAllowedLink(next.href)) delete next.href
-        if (tagName === 'img') {
-          const contentId = next.src ? embed(next.src, next[INLINE_IMAGE_ATTRIBUTE]) : undefined
-          delete next[INLINE_IMAGE_ATTRIBUTE]
-          if (contentId) next.src = `cid:${contentId}`
-          else delete next.src
-        }
-        return { tagName, attribs: next }
-      }
-    },
-    // An image that did not become a carried part has nothing to show.
-    exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src
-  }).trim()
+  const safe = sanitizeHtml(html, composerSanitizeOptions(['cid'], (attribs) => {
+    const contentId = attribs.src ? embed(attribs.src, attribs[INLINE_IMAGE_ATTRIBUTE]) : undefined
+    delete attribs[INLINE_IMAGE_ATTRIBUTE]
+    if (contentId) attribs.src = `cid:${contentId}`
+    else delete attribs.src
+  })).trim()
   return { html: safe, images }
 }

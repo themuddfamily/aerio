@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MailAccountSummary, MailDraftInput, MailDraftRecord, MailThreadDetail, MailRecipientSuggestion, MailSendOptions } from '@shared/types/mail-types'
 import { formatFileSize } from '@shared/util/domain'
 import { isCompleteMailAddress } from '@shared/mail/mail-address'
+import { CLOUD_LINK_ATTRIBUTE } from '@shared/mail/cloud-attachments'
 import { copyText, useContextMenu } from '@/ui/ContextMenu'
 import { ModalShell } from '@/ui/Modal'
 import MailTemplatePicker from './MailTemplatePicker'
@@ -14,6 +15,7 @@ import MailComposeSmimeControl from '@/features/security/components/MailComposeS
 import type { MailOpenPgpOptions } from '@shared/types/openpgp-types'
 import type { MailSmimeOptions } from '@shared/types/smime-types'
 import MailFormattingToolbar, { useRichEditorInput } from './MailFormattingToolbar'
+import { sanitizePastedHtml } from '../lib/mail-paste'
 import { useKeymapKeyDown } from '@/lib/use-keymap'
 import { ReplyWatchControl, armReplyWatch, replyWatchDeadline, type ReplyWatchSetting } from './MailReplyWatches'
 import { describeExpansion, expandRecipientLists, recipientListLabel, recipientListPreview, suggestRecipientLists, type RecipientList } from '@/features/contacts/lib/distribution-lists'
@@ -69,6 +71,33 @@ const localDateTimeValue = (value?: string) => {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
+/**
+ * The main process sanitizes a draft when it is saved; this is the second check, made before stored HTML
+ * reaches the editor's DOM. It applies the paste allowlist and keeps the markers Aerio itself writes. The
+ * paste sanitizer does not know the cloud-link marker, so that one is put back on the links that carried it.
+ */
+function editorSafeHtml(html: string) {
+  if (!html) return html
+  const template = document.createElement('template')
+  const cloudLinks = new Map<string, string>()
+  if (html.includes(CLOUD_LINK_ATTRIBUTE)) {
+    // Template content is inert: nothing in it loads or runs while it is inspected.
+    template.innerHTML = html
+    for (const anchor of Array.from(template.content.querySelectorAll(`a[href][${CLOUD_LINK_ATTRIBUTE}]`))) {
+      const provider = anchor.getAttribute(CLOUD_LINK_ATTRIBUTE) ?? ''
+      if (/^[a-z0-9-]{1,40}$/.test(provider)) cloudLinks.set(anchor.getAttribute('href') ?? '', provider)
+    }
+  }
+  const safe = sanitizePastedHtml(html, document, { keepMarkers: true })
+  if (!cloudLinks.size) return safe
+  template.innerHTML = safe
+  for (const anchor of Array.from(template.content.querySelectorAll('a[href]'))) {
+    const provider = cloudLinks.get(anchor.getAttribute('href') ?? '')
+    if (provider) anchor.setAttribute(CLOUD_LINK_ATTRIBUTE, provider)
+  }
+  return template.innerHTML
+}
+
 export default function MailComposeModal({ accounts, draft, replyTo, replyAll, forward, initialTo, initialBody, onClose, onSent, onToast }: MailComposeModalProps) {
   const { showContextMenu } = useContextMenu()
   const replyMessage = replyTo?.messages.at(-1)
@@ -92,7 +121,7 @@ export default function MailComposeModal({ accounts, draft, replyTo, replyAll, f
 
 -- 
 ${signature}` : ''}${forwardedText}`
-  const initialHtml = draft?.html ?? `${body ? `<div>${escapeHtml(body)}</div>` : ''}${initialSignature ? `<div data-aerio-signature-spacer=""><br></div>${signatureBlockHtml(initialSignature)}` : ''}${forwardedText ? `<div ${QUOTE_ATTRIBUTE}="forward">${escapeHtml(forwardedText)}</div>` : ''}`
+  const [initialHtml] = useState(() => editorSafeHtml(draft?.html ?? `${body ? `<div>${escapeHtml(body)}</div>` : ''}${initialSignature ? `<div data-aerio-signature-spacer=""><br></div>${signatureBlockHtml(initialSignature)}` : ''}${forwardedText ? `<div ${QUOTE_ATTRIBUTE}="forward">${escapeHtml(forwardedText)}</div>` : ''}`))
   const [accountId, setAccountId] = useState(initialAccountId)
   const [identityId, setIdentityId] = useState(draft?.fromIdentityId ?? primaryIdentityId(initialAccountId))
   const [identities, setIdentities] = useState<MailSenderIdentity[]>([])
@@ -126,7 +155,6 @@ ${signature}` : ''}${forwardedText}`
   const [conflict, setConflict] = useState(false)
   // Set when "save and close" could not save: the composer stays open until the user retries or discards explicitly.
   const [closeBlocked, setCloseBlocked] = useState(false)
-  const [shellKey, setShellKey] = useState(0)
   const [recipientField, setRecipientField] = useState<'to' | 'cc' | 'bcc'>()
   const [recipientSuggestions, setRecipientSuggestions] = useState<MailRecipientSuggestion[]>([])
   // Distribution lists typed or picked in To/Cc/Bcc expand to their member addresses.
@@ -358,9 +386,6 @@ ${signature}` : ''}${forwardedText}`
     // The edits exist only in this composer now: keep it open and let the user decide.
     setStatus('failed')
     setCloseBlocked(true)
-    // A popped-out composer whose window has gone would be invisible; remount the shell so it returns to the main window.
-    const view = editorRef.current?.ownerDocument.defaultView
-    if (!view || view.closed) setShellKey((key) => key + 1)
   }
   const closeWithoutSaving = () => {
     if (!window.confirm('Close without saving? The changes that could not be saved will be lost.')) return
@@ -561,7 +586,6 @@ ${signature}` : ''}${forwardedText}`
 
   return (
     <ModalShell
-      key={shellKey}
       title={composeTitle}
       subtitle={statusText}
       className="mail-compose"

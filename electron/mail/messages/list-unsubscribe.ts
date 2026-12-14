@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import type { MailDraftInput, MailListUnsubscribeInfo, MailUnsubscribeMethod, MailUnsubscribeOption, MailUnsubscribeResult } from '@shared/types/mail-types'
+import { isPrivateAddress } from '../../network/private-address'
 
 // List-Unsubscribe (RFC 2369) and List-Unsubscribe-Post (RFC 8058) handling. Parsing is side-effect free so
 // that showing a message, or the unsubscribe dialog, can never contact the list; only performUnsubscribe acts.
@@ -98,20 +99,6 @@ export function parseListUnsubscribe(headers: string): MailListUnsubscribeInfo {
   return { ...(listId ? { listId } : {}), options, warnings }
 }
 
-function privateIpv4(address: string) {
-  const [a, b] = address.split('.').map(Number)
-  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-}
-/** True for loopback, private, link-local, unique-local, multicast and unspecified addresses. */
-export function isPrivateAddress(address: string) {
-  const value = address.replace(/^\[|\]$/g, '').toLowerCase()
-  if (isIP(value) === 4) return privateIpv4(value)
-  if (isIP(value) !== 6) return false
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value)
-  if (mapped) return privateIpv4(mapped[1])
-  return value === '::' || value === '::1' || /^f[cd]/.test(value) || /^fe[89ab]/.test(value) || value.startsWith('ff') || value.startsWith('::ffff:')
-}
-
 export interface UnsubscribeDependencies {
   fetch: typeof fetch
   resolve(hostname: string): Promise<string[]>
@@ -122,8 +109,10 @@ export const defaultResolve = async (hostname: string) => (await lookup(hostname
 
 async function assertPublicHost(url: URL, resolve: UnsubscribeDependencies['resolve']) {
   const hostname = url.hostname.replace(/^\[|\]$/g, '')
-  if (/^localhost$|\.localhost$|\.local$|\.internal$/i.test(hostname) || isPrivateAddress(hostname)) throw new Error(`Aerio will not send unsubscribe requests to the local or private address ${url.host}`)
-  if (isIP(hostname)) return
+  // `isPrivateAddress` judges IP addresses only (anything else counts as private), so a name is resolved first.
+  const literal = isIP(hostname) !== 0
+  if (/^localhost$|\.localhost$|\.local$|\.internal$/i.test(hostname) || (literal && isPrivateAddress(hostname))) throw new Error(`Aerio will not send unsubscribe requests to the local or private address ${url.host}`)
+  if (literal) return
   let addresses: string[]
   try { addresses = await resolve(hostname) } catch { throw new Error(`Could not find the unsubscribe server ${url.host}`) }
   if (!addresses.length || addresses.some(isPrivateAddress)) throw new Error(`Aerio will not send unsubscribe requests to ${url.host} because it resolves to a local or private address`)

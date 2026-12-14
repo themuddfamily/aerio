@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { bracketedEntries, headerValues, isPrivateAddress, parseListUnsubscribe, performUnsubscribe, type UnsubscribeDependencies } from './list-unsubscribe'
+import { bracketedEntries, headerValues, parseListUnsubscribe, performUnsubscribe, type UnsubscribeDependencies } from './list-unsubscribe'
 
 const headers = (...lines: string[]) => ['From: News <news@example.test>', 'Subject: Weekly', ...lines].join('\r\n')
 const oneClickHeaders = headers('List-Id: Weekly News <weekly.example.test>', 'List-Unsubscribe: <mailto:leave@example.test?subject=unsubscribe%20me>,', ' <https://lists.example.test/u/abc', '  def?x=1>', 'List-Unsubscribe-Post: List-Unsubscribe=One-Click')
@@ -59,10 +59,6 @@ describe('List-Unsubscribe parsing', () => {
     expect(option.mailto).toEqual({ to: ['a@list.test', 'b@list.test'], subject: 'a Bcc: x@evil.test', body: 'please remove' })
     expect(option.destination).toBe('a@list.test, b@list.test')
   })
-  it('classifies local and private network addresses', () => {
-    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.1.1', '100.64.0.1', '0.0.0.0', '[::1]', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:7f00:1']) expect(isPrivateAddress(address)).toBe(true)
-    for (const address of ['93.184.216.34', '2606:2800:220:1::', 'example.test']) expect(isPrivateAddress(address)).toBe(false)
-  })
 })
 
 describe('performing an unsubscribe', () => {
@@ -73,6 +69,15 @@ describe('performing an unsubscribe', () => {
     await expect(act(info, https, 'one-click', deps)).resolves.toEqual({ method: 'one-click', destination: 'lists.example.test', status: 'unsubscribed' })
     expect(deps.fetch).toHaveBeenCalledWith(https, expect.objectContaining({ method: 'POST', redirect: 'manual', credentials: 'omit', body: 'List-Unsubscribe=One-Click', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }))
     expect(deps.resolve).toHaveBeenCalledWith('lists.example.test')
+  })
+  it('sends to public address literals without resolving them, and to names that resolve publicly', async () => {
+    const literal = parseListUnsubscribe(headers('List-Unsubscribe: <https://93.184.216.34/u>, <https://[2606:2800:220:1::]/u>', 'List-Unsubscribe-Post: List-Unsubscribe=One-Click'))
+    const deps = dependencies({ resolve: vi.fn(async () => ['2606:2800:220:1::', '93.184.216.34']) })
+    await expect(act(literal, 'https://93.184.216.34/u', 'one-click', deps)).resolves.toMatchObject({ status: 'unsubscribed' })
+    await expect(act(literal, 'https://[2606:2800:220:1::]/u', 'one-click', deps)).resolves.toMatchObject({ status: 'unsubscribed' })
+    expect(deps.resolve).not.toHaveBeenCalled()
+    await expect(act(info, https, 'one-click', deps)).resolves.toMatchObject({ status: 'unsubscribed' })
+    expect(deps.resolve).toHaveBeenCalledTimes(1)
   })
   it('reports redirects, HTTP failures and network errors without claiming success', async () => {
     await expect(act(info, https, 'one-click', dependencies({ fetch: vi.fn(async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.test/confirm' } })) as unknown as typeof fetch }))).rejects.toThrow(/redirect the unsubscribe request to elsewhere\.test.*does not follow/)
@@ -86,6 +91,12 @@ describe('performing an unsubscribe', () => {
     const local = parseListUnsubscribe(headers('List-Unsubscribe: <https://127.0.0.1:8080/u>, <https://router.local/u>', 'List-Unsubscribe-Post: List-Unsubscribe=One-Click'))
     await expect(act(local, 'https://127.0.0.1:8080/u', 'one-click', deps)).rejects.toThrow(/local or private address 127\.0\.0\.1:8080/)
     await expect(act(local, 'https://router.local/u', 'one-click', deps)).rejects.toThrow(/local or private/)
+    const literals = ['https://[::1]/u', 'https://[::ffff:10.0.0.1]/u', 'https://[fd00::1]/u', 'https://169.254.169.254/u', 'https://0.0.0.0/u']
+    const literal = parseListUnsubscribe(headers(`List-Unsubscribe: ${literals.map((url) => `<${url}>`).join(', ')}`, 'List-Unsubscribe-Post: List-Unsubscribe=One-Click'))
+    for (const url of literals) await expect(act(literal, url, 'one-click', deps)).rejects.toThrow(/local or private address/)
+    // The shared check fails closed: an answer that is not an IP address counts as private.
+    await expect(act(info, https, 'one-click', dependencies({ resolve: vi.fn(async () => ['93.184.216.34', 'not-an-address']) }))).rejects.toThrow(/resolves to a local or private address/)
+    await expect(act(info, https, 'one-click', dependencies({ resolve: vi.fn(async () => []) }))).rejects.toThrow(/resolves to a local or private address/)
     expect(deps.fetch).not.toHaveBeenCalled()
   })
   it('only acts on destinations and methods the message headers advertise', async () => {

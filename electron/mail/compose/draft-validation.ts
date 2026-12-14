@@ -6,6 +6,7 @@ import { inlineImageBytes } from '@shared/mail/mail-rich-text'
 import { normalizeSendOptions } from '@shared/mail/mail-send-options'
 import { normalizeOpenPgpOptions } from '../openpgp/openpgp-draft-store'
 import { assertSingleProtection, normalizeSmimeOptions } from '../smime/smime-draft-store'
+import { sanitizeDraftHtml } from './draft-html'
 import { validateDraftSender } from './identity-ipc'
 
 /** Checks applied to every draft before it reaches the mail worker, and to dates a renderer asks to schedule for. */
@@ -26,6 +27,9 @@ export function createDraftValidator(approvedAttachmentPaths: Pick<Set<string>, 
     if (typeof input.subject !== 'string' || input.subject.length > 998) throw new Error('The subject is too long')
     if (typeof input.text !== 'string' || (input.html !== undefined && typeof input.html !== 'string') || input.text.length > 20_000_000 || (input.html?.length ?? 0) > 20_000_000) throw new Error('The message body is too large')
     if (input.attachmentPaths.length > 50) throw new Error('A message cannot contain more than 50 attachments')
+    // Every way of saving, sending or merging a draft comes through here (composer, MCP tools, mail merge),
+    // and the stored body is later placed in the composer's DOM: keep only what the composer itself writes.
+    if (input.html !== undefined) input.html = sanitizeDraftHtml(input.html)
     validateDraftSender(input, forSend)
     input.sendOptions = normalizeSendOptions(input.sendOptions)
     input.openPgp = normalizeOpenPgpOptions(input.openPgp)

@@ -43,6 +43,18 @@ describe('createDraftValidator', () => {
     expect(() => validateDraft(draft({ to: [] }), true)).toThrow(/Add at least one recipient/)
   })
 
+  it('sanitizes the HTML body of every draft it passes, for saving and for sending', () => {
+    const composed = '<div style="color: #c0392b">Hi&nbsp;<b>Ada</b><br></div><div data-aerio-signature="sig-1">-- <br>Me</div>'
+    expect(validateDraft(draft({ html: composed })).html).toBe(composed)
+    const hostile = '<div class="modal-backdrop" onclick="x()">Hi<script>x()</script><img src="https://tracker.test/p.gif"><a href="javascript:x()">go</a></div>'
+    expect(validateDraft(draft({ html: hostile })).html).toBe('<div>Hi<a>go</a></div>')
+    expect(validateDraft(draft({ html: hostile }), true).html).toBe('<div>Hi<a>go</a></div>')
+    expect(validateDraft(draft()).html).toBeUndefined()
+    expect(validateDraft(draft({ html: '' })).html).toBe('')
+    // The size limit is judged on what was submitted, before anything is parsed.
+    expect(() => validateDraft(draft({ html: `<script>${'x'.repeat(20_000_001)}</script>` }))).toThrow(/message body is too large/)
+  })
+
   it.each([
     ['a missing account', { accountId: '' }, /valid sending account/],
     ['recipients that are not a list', { to: 'ada@example.test' as never }, /draft is invalid/],

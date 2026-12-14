@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { MESSAGE_PLACEHOLDER_CLASSES } from '@shared/mail/message-placeholder-classes'
 
 interface MessageHtmlProps {
   className?: string
   html: string
 }
 
-/**
- * Class names the main-process sanitizer puts on blocked-image placeholders.
- * Keep in step with GENERATED_PLACEHOLDER_CLASSES in electron/mail/messages/message-security.ts.
- */
-const PLACEHOLDER_CLASSES = new Set(['remote-image-blocked', 'remote-image-compact', 'remote-image-tracker', 'remote-image-proportional'])
+/** Class names the main-process sanitizer puts on blocked-image placeholders. */
+const PLACEHOLDER_CLASSES = new Set(MESSAGE_PLACEHOLDER_CLASSES)
 /** Image sources that never reach the network directly: the image proxy, carried parts, embedded data. */
 const SAFE_IMAGE_SOURCE = /^(?:aerio-image:\/\/fetch\/|cid:|data:image\/)/i
 /** Applied to every rendered body; see `.message-html-content` in src/styles/mail/workspace.css. */

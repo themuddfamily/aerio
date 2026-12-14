@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MailAccountSummary, MailDraftRecord, MailDraftResult, MailThreadDetail } from '@shared/types/mail-types'
@@ -369,11 +369,89 @@ describe('MailComposeModal', () => {
     expect(rowInput('Subject')).toHaveValue('Re: Existing')
   })
 
+  describe('stored draft HTML', () => {
+    const stored = (html: string): MailDraftRecord => ({
+      id: 'existing', accountId: 'account', to: ['reader@example.test'], cc: [], bcc: [], subject: 'Draft', text: 'Body', html, attachmentPaths: [],
+      status: 'synced', updatedAt: '2026-08-08T10:00:00Z'
+    })
+    // What the rich composer writes: formatting, a link, the inserted table, an embedded picture, a cloud link, the signature block and quoted content.
+    const composed = [
+      '<div style="text-align: center">Hello&nbsp; <b>bold</b> <i>italic</i> <u>under</u> <strike>struck</strike> <span style="color: rgb(192, 57, 43); background-color: rgb(255, 245, 157); font-family: Georgia, serif; font-size: large">colour</span> <font face="Verdana" color="#c0392b" size="4">legacy</font> &amp; &lt;not a tag&gt; "quoted"</div>',
+      '<h2 align="center">Heading</h2><ul><li>one</li></ul><ol><li>two</li></ol><pre>code  spaced</pre><hr>',
+      '<div dir="rtl"><a href="https://example.test/a?b=1&amp;c=2" title="Example">link</a> <a href="mailto:ada@example.test">mail</a></div>',
+      '<table style="border-collapse: collapse; width: 100%"><colgroup><col span="2" width="50%"></colgroup><tbody><tr><td style="border: 1px solid #c8c8c8; padding: 4px 8px"><br></td><td style="border: 1px solid #c8c8c8; padding: 4px 8px" colspan="2" align="right">Cell</td></tr></tbody></table><div><br></div>',
+      '<div><img src="data:image/png;base64,iVBORw==" alt="A &quot;chart&quot;" data-aerio-cid="chart-1@aerio.local" style="max-width: 100%"><img src="data:image/gif;base64,R0lGOD==" alt="" data-aerio-cid="second@aerio.local" width="20" height="10"></div>',
+      '<div><a href="https://drive.example.test/f/1?x=1&amp;y=2" title="Google Drive, 2 MB · Anyone with the link can view" data-aerio-cloud-link="google-drive">report.pdf</a> (Google Drive, 2 MB · Anyone with the link can view)</div>',
+      '<div data-aerio-signature-spacer=""><br></div><div data-aerio-signature="sig-1">-- <br><b>Ada Lovelace</b><br><span style="color: #123456">Analyst</span></div>',
+      '<div data-aerio-quote="forward"><br><br>---------- Forwarded message ----------<br>From: Ada &lt;ada@example.test&gt;<br>Subject: Plan<br><br>Body</div>',
+      '<div data-aerio-quote="reply">On Monday Ada wrote:<blockquote style="border-left: 2px solid #cccccc; padding-left: 8px">Earlier <i>text</i></blockquote></div>'
+    ].join('')
+
+    it('loads what the composer wrote without changing it, and does not treat loading as an edit', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        renderCompose({ draft: stored(composed) })
+        expect(editor().innerHTML).toBe(composed)
+        expect(editor().querySelector('a[data-aerio-cloud-link]')?.getAttribute('href')).toBe('https://drive.example.test/f/1?x=1&y=2')
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(api.mail.drafts.save).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps the meaning of browser-written styles', () => {
+      renderCompose({ draft: stored('<div style="text-align: right;"><span style="color: rgb(192, 57, 43); font-size: x-large;">Styled</span></div>') })
+      expect(editor().innerHTML).toBe('<div style="text-align: right"><span style="color: rgb(192, 57, 43); font-size: x-large">Styled</span></div>')
+    })
+
+    it('filters a draft that did not come from the composer before it reaches the editor, the next save and the mail merge', async () => {
+      const user = userEvent.setup()
+      const hostile = '<div class="modal-backdrop" id="root" onclick="steal()" style="position: fixed; color: red">Kept text<script>steal()</script><iframe src="https://evil.test"></iframe>' +
+        '<img src="https://tracker.test/open.gif" onerror="steal()"><img src="data:image/svg+xml;base64,AAAA"><a href="javascript:steal()" data-aerio-cloud-link="dropbox">link</a>' +
+        '<a href="https://ok.test/" data-aerio-cloud-link="x y">ok</a><form action="https://evil.test"><input name="password"></form><div data-aerio-signature="sig-1">-- <br>Me</div></div>'
+      renderCompose({ draft: stored(hostile) })
+      expect(editor().innerHTML).toBe('<div style="color: red">Kept text<a>link</a><a href="https://ok.test/">ok</a><div data-aerio-signature="sig-1">-- <br>Me</div></div>')
+      await user.type(rowInput('Subject'), ' changed')
+      await user.click(screen.getByText('Save draft'))
+      await waitFor(() => expect(api.mail.drafts.save).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Draft changed', html: editor().innerHTML })))
+    })
+  })
+
   describe('unsaved edits', () => {
     const existing: MailDraftRecord = {
       id: 'existing', accountId: 'account', to: ['reader@example.test'], cc: [], bcc: [], subject: 'Draft', text: 'Body', attachmentPaths: [],
       status: 'synced', updatedAt: '2026-08-08T10:00:00Z'
     }
+
+    it('returns to the main window with the edits when its pop-out window closes and the save fails', async () => {
+      const child = { document: document.implementation.createHTMLDocument('Popout'), closed: false, focus: vi.fn(), close: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }
+      const open = vi.spyOn(window, 'open').mockReturnValue(child as unknown as Window)
+      try {
+        const callbacks = renderCompose({ draft: { ...existing, html: '<div>Body <b>bold</b></div>' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Pop out Edit draft' }))
+        await waitFor(() => expect(child.document.querySelector('.compose-rich-body')).not.toBeNull())
+        expect(editor()).toBeNull()
+        const popped = child.document.querySelector<HTMLDivElement>('.compose-rich-body')!
+        expect(popped.innerHTML).toBe('<div>Body <b>bold</b></div>')
+        popped.innerHTML = '<div>Body <b>bold</b> and more</div>'
+        act(() => { popped.dispatchEvent(new Event('input', { bubbles: true })) })
+        api.mail.drafts.save.mockRejectedValueOnce(new Error('disk busy'))
+        // The user closes the pop-out window itself.
+        const closed = child.addEventListener.mock.calls.find(([event]) => event === 'beforeunload')![1] as () => void
+        child.closed = true
+        act(() => closed())
+        const alert = await screen.findByRole('alert')
+        expect(alert).toHaveTextContent('disk busy')
+        expect(callbacks.onClose).not.toHaveBeenCalled()
+        expect(editor().innerHTML).toBe('<div>Body <b>bold</b> and more</div>')
+        fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+        await waitFor(() => expect(callbacks.onClose).toHaveBeenCalledTimes(1))
+        expect(api.mail.drafts.save).toHaveBeenLastCalledWith(expect.objectContaining({ html: '<div>Body <b>bold</b> and more</div>' }))
+      } finally {
+        open.mockRestore()
+      }
+    })
 
     it('stays open when the save before closing throws, then closes after a successful retry', async () => {
       const user = userEvent.setup(), callbacks = renderCompose({ draft: existing })
