@@ -85,6 +85,8 @@ The settings screen describes the effect of the chosen policy before you save it
 
 The two "leave a copy" options can be combined. Messages that were skipped as too large, or that couldn't be downloaded, are never removed.
 
+[Automatic archiving](automatic-archiving.md#provider-limits) is the one other thing that removes messages from the server: once an old message is copied into Local Folders and verified, its server copy is deleted in a separate session, under the same rule that a removal only counts after a successful `QUIT`.
+
 ## Migrating from another mail client
 
 POP3 servers don't record which client downloaded what, so Aerio can't know what Thunderbird, Outlook, eM Client, Apple Mail or another client already fetched. Plan the switch around where your existing mail is:

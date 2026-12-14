@@ -19,7 +19,7 @@ const errorText = (error: unknown, fallback: string) => error instanceof Error ?
 const count = (value: number) => value.toLocaleString()
 
 /** Accounts whose scope can be configured: Local Folders and POP3 keep everything on this computer. */
-export const offlineScopeSupported = (account?: MailAccountSummary) => Boolean(account && !account.archived && account.provider !== 'local' && account.provider !== 'pop3' && account.provider !== 'exchange')
+export const offlineScopeSupported = (account?: MailAccountSummary) => Boolean(account && !account.archived && account.provider !== 'local' && account.provider !== 'pop3')
 
 export function availabilitySummary(value: MailOfflineAvailability) {
   const parts = [`${count(value.full)} full`]

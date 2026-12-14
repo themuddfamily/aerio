@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderTree, Plus, RefreshCw, Search, Trash2, UserCog, Users } from 'lucide-react'
+import { ChevronDown, ChevronRight, FolderPlus, FolderTree, Pencil, Plus, RefreshCw, Search, Trash2, UserCog, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { MailAccountSummary } from '@shared/types/mail-types'
 import {
@@ -10,6 +10,7 @@ import {
   type MailboxDelegate,
   type MailboxDelegation,
   type MailboxDiscoveryResult,
+  type MailboxFolderAccess,
   type MailboxOwnerSummary,
   type MailboxSendMode,
   type MeetingRequestDelivery,
@@ -43,6 +44,88 @@ const newDelegate = (): MailboxDelegate => ({ address: '', permissions: { calend
 
 export function AccessBadge({ access }: { access: MailboxAccess }) {
   return <span className={`mailbox-access-badge access-${access}`}>{accessLabel[access]}</span>
+}
+
+// What the reported rights allow for a folder of another mailbox; the mail worker enforces the same rules.
+export const ownerFolderRights = (owner: MailboxOwnerSummary, folder: MailboxFolderAccess) => {
+  const usable = owner.status !== 'access-removed' && folder.kind === 'mail' && folder.access !== 'none'
+  return {
+    create: usable && (folder.canCreateFolders ?? folder.access === 'write'),
+    rename: usable && !folder.distinguished && folder.canModify,
+    delete: usable && !folder.distinguished && folder.canDelete
+  }
+}
+
+type FolderEdit = { mode: 'create'; parentFolderId?: string; parentName?: string; name: string } | { mode: 'rename'; folderId: string; name: string }
+
+/**
+ * Folders of one owner (a shared or delegated mailbox, or the shown public folders) with the access
+ * the server reports, and create / rename / delete for mail folders where that access allows it.
+ */
+function OwnerFolderTable({ account, owner, onToast, onChanged }: Props & { owner: MailboxOwnerSummary; onChanged(): void }) {
+  const api = window.aerio.mailboxOwners!
+  const [edit, setEdit] = useState<FolderEdit>()
+  const [busy, setBusy] = useState(false)
+  const isPublic = owner.kind === 'public-folders'
+  const folders = owner.folders.filter((folder) => !isPublic || folder.subscribed)
+  const removed = owner.status === 'access-removed'
+  const topLevel = !removed && (isPublic || owner.access === 'write')
+
+  const run = async (work: () => Promise<unknown>, success: string, failure: string) => {
+    setBusy(true)
+    try {
+      await work()
+      onToast(success)
+      setEdit(undefined)
+    } catch (error) {
+      onToast(errorText(error, failure))
+    } finally {
+      setBusy(false)
+      onChanged()
+    }
+  }
+
+  const save = () => {
+    if (!edit || !edit.name.trim()) return
+    const name = edit.name.trim()
+    if (edit.mode === 'create') void run(() => api.folders.create({ accountId: account.id, ownerId: owner.id, name, ...(edit.parentFolderId ? { parentFolderId: edit.parentFolderId } : {}) }), `“${name}” was created in ${owner.displayName}`, 'The folder could not be created')
+    else void run(() => api.folders.rename({ accountId: account.id, ownerId: owner.id, folderId: edit.folderId, name }), `The folder was renamed to “${name}”`, 'The folder could not be renamed')
+  }
+
+  const remove = (folder: MailboxFolderAccess) => {
+    if (!window.confirm(isPublic
+      ? `Delete the public folder “${folder.name}” and everything in it for everyone who uses it?`
+      : `Delete “${folder.name}” from ${owner.displayName}? The folder and its messages move to that mailbox’s Deleted Items.`)) return
+    void run(() => api.folders.delete({ accountId: account.id, ownerId: owner.id, folderId: folder.folderId, confirmNonEmpty: true }), `“${folder.name}” was deleted from ${owner.displayName}`, 'The folder could not be deleted')
+  }
+
+  return <div className="shared-mailbox-folder-manager">
+    <table className="shared-mailbox-folders" aria-label={`Permissions in ${owner.displayName}`}>
+      <thead><tr><th>Folder</th><th>Type</th><th>Your access</th><th>Manage</th></tr></thead>
+      <tbody>{folders.map((folder) => {
+        const rights = ownerFolderRights(owner, folder)
+        return <tr key={folder.folderId}>
+          <td>{folder.name}{folder.error ? <small> {folder.error}</small> : null}</td><td>{folder.kind}</td><td><AccessBadge access={folder.access} /></td>
+          <td>{folder.kind === 'mail' && <span className="settings-actions">
+            <button className="button ghost" aria-label={`New subfolder in ${folder.name}`} title={rights.create ? 'Create a subfolder' : 'Your permission does not allow subfolders here'} disabled={busy || !rights.create} onClick={() => setEdit({ mode: 'create', parentFolderId: folder.folderId, parentName: folder.name, name: '' })}><FolderPlus size={14} /></button>
+            <button className="button ghost" aria-label={`Rename ${folder.name}`} title={rights.rename ? 'Rename' : folder.distinguished ? 'Default folders cannot be renamed' : 'Your permission does not allow renaming this folder'} disabled={busy || !rights.rename} onClick={() => setEdit({ mode: 'rename', folderId: folder.folderId, name: folder.name })}><Pencil size={14} /></button>
+            <button className="button danger-subtle" aria-label={`Delete ${folder.name}`} title={rights.delete ? 'Delete' : folder.distinguished ? 'Default folders cannot be deleted' : 'Your permission does not allow deleting this folder'} disabled={busy || !rights.delete} onClick={() => remove(folder)}><Trash2 size={14} /></button>
+          </span>}</td>
+        </tr>
+      })}</tbody>
+    </table>
+    {edit
+      ? <form className="shared-mailbox-folder-edit" aria-label={edit.mode === 'create' ? 'New folder' : 'Rename folder'} onSubmit={(event) => { event.preventDefault(); save() }}>
+        <label className="field-label">{edit.mode === 'rename' ? 'New name' : edit.parentName ? `New folder in ${edit.parentName}` : `New folder in ${owner.displayName}`}
+          <input autoFocus maxLength={255} value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
+        </label>
+        <button className="button" type="submit" disabled={busy || !edit.name.trim()}>{edit.mode === 'create' ? 'Create folder' : 'Rename'}</button>
+        <button className="button ghost" type="button" disabled={busy} onClick={() => setEdit(undefined)}>Cancel</button>
+      </form>
+      : <div className="settings-actions">
+        <button className="button ghost" disabled={busy || !topLevel} title={topLevel ? undefined : removed ? 'Access to this mailbox was removed' : 'You have read-only access to this mailbox'} onClick={() => setEdit({ mode: 'create', name: '' })}><FolderPlus size={15} /> {isPublic ? 'New top-level public folder' : 'New folder'}</button>
+      </div>}
+  </div>
 }
 
 export default function SharedMailboxesSection({ account, onToast }: Props) {
@@ -117,10 +200,7 @@ export default function SharedMailboxesSection({ account, onToast }: Props) {
           <button className="button ghost" disabled={Boolean(busy)} onClick={() => void run(`sync:${owner.id}`, () => api.sync(account.id, owner.id), owner.status === 'access-removed' ? 'Access was checked again' : 'Mailbox synchronized', 'The mailbox could not be synchronized')}><RefreshCw size={15} /> {owner.status === 'access-removed' ? 'Check access again' : 'Sync'}</button>
           <button className="button danger-subtle" disabled={Boolean(busy)} onClick={() => { if (window.confirm(`Remove ${owner.displayName} from Aerio? Its cached mail and held changes are deleted from this computer; nothing changes on the server.`)) void run(`remove:${owner.id}`, () => api.remove(account.id, owner.id), `${owner.displayName} was removed`, 'The mailbox could not be removed') }}><Trash2 size={15} /> Remove</button>
         </div>
-        {expanded === owner.id && <table className="shared-mailbox-folders" aria-label={`Permissions in ${owner.displayName}`}>
-          <thead><tr><th>Folder</th><th>Type</th><th>Your access</th></tr></thead>
-          <tbody>{owner.folders.map((folder) => <tr key={folder.folderId}><td>{folder.name}{folder.error ? <small> {folder.error}</small> : null}</td><td>{folder.kind}</td><td><AccessBadge access={folder.access} /></td></tr>)}</tbody>
-        </table>}
+        {expanded === owner.id && <OwnerFolderTable account={account} owner={owner} onToast={onToast} onChanged={() => void load().catch(() => undefined)} />}
       </li>)}
     </ul>}
 
@@ -229,6 +309,7 @@ function PublicFolderBrowser({ account, owner, onToast, onChanged }: Props & { o
       <ul className="public-folder-tree" aria-label="Public folders">{render('', 0)}</ul>
       <p className="shared-mailbox-note">Mail public folders appear in the sidebar; calendar and contacts public folders appear read-only in Calendar and Contacts.</p>
     </>}
+    {owner && <OwnerFolderTable account={account} owner={owner} onToast={onToast} onChanged={() => { setExpanded(new Set()); if (open) void loadLevel(); onChanged() }} />}
   </div>
 }
 

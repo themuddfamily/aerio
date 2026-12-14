@@ -23,7 +23,7 @@ and find **Automatic archiving**.
 | Always keep on the server | Starred or flagged messages, unread messages, conversations pinned in Aerio, drafts, sent mail (each optional), and any folders you list. Messages in Trash or Spam are never archived. |
 | Local Folders destination | A folder in Local Folders. **Create “Archive” folder** makes one if Local Folders is empty. |
 | Subfolders | Optionally one folder for the account address, one per received year, and the message's original folder path, in that order, for example `Archive/me@example.com/2024/Projects/Clients`. Folders are created as needed and reused by later runs. |
-| After the local copy is verified | **Move the server copy to Trash** (default) or **Delete the server copy permanently**. |
+| After the local copy is verified | **Move the server copy to Trash** (default) or **Delete the server copy permanently**. Gmail offers only Trash and POP3 only permanent deletion; see [Provider limits](#provider-limits). |
 
 **Preview** lists how many messages would move right now, their total size,
 the cutoff date, how many older messages are kept by each exclusion, and the
@@ -56,12 +56,22 @@ For every selected message, in received-date order:
    - Gmail: `messages.trash` for each message (never `threads.trash`).
    - Microsoft 365: a move of each message to Deleted Items, or
      `permanentDelete`.
-   - IMAP: a UID `MOVE` to the server's Trash folder, or `\Deleted` and
-     expunge of those UIDs.
+   - IMAP (including iCloud, Yahoo, Fastmail, and Proton Bridge): a UID `MOVE`
+     to the server's Trash folder, or `\Deleted` and expunge of those UIDs.
+   - Exchange (EWS): `DeleteItem` for each message's item id, with
+     `MoveToDeletedItems`, or `HardDelete` for permanent deletion. An item
+     that is already gone from the server counts as removed; any other refusal
+     fails the removal.
+   - POP3: `DELE` for each archived message, matched by its UIDL in a
+     dedicated session, counted only after the server confirms `QUIT`. See
+     [Provider limits](#provider-limits).
+
    Removals retry with back-off like other queued changes. If the provider
    keeps refusing, the message's previous state is restored, it is reported as
    failed with the provider's reason, and the server copy stays (the Local
-   Folders copy is also kept).
+   Folders copy is also kept). A message is marked archived only after its
+   provider confirmed the removal; an account type Aerio has no removal call
+   for fails the removal instead of reporting it.
 4. **Done.** The message now lives only in Local Folders (and, with **Move to
    Trash**, in the provider's Trash until it is emptied). After a permanent
    deletion, Aerio also drops its cached copy of the server message.
@@ -70,9 +80,49 @@ A message is re-checked just before it is copied. If it has meanwhile been
 starred, marked unread, pinned, moved to a kept folder, Trash, or Spam, or
 deleted, it is skipped.
 
-Gmail permanent deletion needs full mailbox access (`https://mail.google.com/`),
-which Aerio does not request, so Gmail policies always move to Trash; Gmail
-empties Trash after 30 days.
+## Provider limits
+
+**Gmail.** Permanent deletion needs full mailbox access
+(`https://mail.google.com/`), which Aerio does not request, so Gmail policies
+always move to Trash; Gmail empties Trash after 30 days.
+
+**Exchange.** Both choices are available. **Move to Trash** puts the message in
+Deleted Items. **Delete permanently** is an EWS hard delete: the message skips
+Deleted Items, though an administrator's retention or litigation hold can
+still keep it in the mailbox's recoverable items.
+
+**POP3.** A POP3 server has one maildrop and no Trash folder, so the only
+server removal is a permanent delete. **Move the server copy to Trash** is
+therefore unavailable for POP3 accounts and **Delete the server copy
+permanently** is the default. A policy saved with Trash by an earlier version
+does not run; its last run shows the reason until you save it again with
+permanent deletion.
+
+- Aerio removes exactly the archived messages, identified by the server's
+  UIDL for each one. Other messages on the server are not touched.
+- The removal uses its own short session and never overlaps a mail check of
+  the same account; it waits while a check is running.
+- If the connection drops before the server confirms the end of the session,
+  the server keeps the messages. Aerio reports nothing as removed and retries.
+- A message that is no longer on the server needs no removal and counts as
+  archived straight away. That is the case when the account's
+  [server retention](pop3-accounts.md) already removed it (for example with
+  *Leave messages on the server* turned off), when another mail program
+  deleted it, or when it never was on the server (a copy of a message you
+  sent). Aerio does not connect to the server when none of a group's messages
+  has a server copy on record.
+- After the removal Aerio drops the account's own copy of the message, as for
+  every permanent deletion; the message is then only in Local Folders. It is
+  not downloaded again.
+- A POP3 account that downloads straight into Local Folders has nothing in
+  the account to archive.
+- POP3 reports no arrival time, so a POP3 message's age is taken from its
+  Date header.
+
+**Shared mailboxes and public folders.** A policy covers the account's own
+mailbox only. Mail in a shared or delegated mailbox, or in a public folder,
+belongs to someone else: it is never selected, copied, or removed, even when
+the policy's scope is the whole account.
 
 ## Progress, history, and failures
 

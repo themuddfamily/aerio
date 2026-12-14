@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import type { MailLabel } from '@shared/types/mail-types'
 import type { MailArchiveItem, MailArchiveJob, MailArchivePolicyInput, MailArchivePreview, MailArchiveStatus } from '@shared/types/mail-archive-types'
-import { isFinishedMailArchiveJob, mailArchiveDeleteUnavailable, mailArchiveSupported, validateMailArchivePolicy } from '@shared/mail/mail-archive'
+import { isFinishedMailArchiveJob, mailArchiveDeleteUnavailable, mailArchiveSupported, mailArchiveTrashUnavailable, validateMailArchivePolicy } from '@shared/mail/mail-archive'
 import { isSystemMailFolder } from '@shared/mail/mail-folders'
 import type { MailDatabase } from '../store/database'
 import { importMetadata, importThreadId, sha256 } from '../import/import-headers'
@@ -94,7 +94,8 @@ export class MailArchiveService {
     if (!account) throw new Error('Account not found')
     const policy = this.store.policy(accountId)
     const deleteUnavailable = mailArchiveDeleteUnavailable(account.provider)
-    return { accountId, ...(policy ? { policy } : {}), jobs: this.store.jobs(accountId), ...(deleteUnavailable ? { deleteUnavailable } : {}) }
+    const trashUnavailable = mailArchiveTrashUnavailable(account.provider)
+    return { accountId, ...(policy ? { policy } : {}), jobs: this.store.jobs(accountId), ...(deleteUnavailable ? { deleteUnavailable } : {}), ...(trashUnavailable ? { trashUnavailable } : {}) }
   }
 
   savePolicy(input: MailArchivePolicyInput) {

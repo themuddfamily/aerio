@@ -349,12 +349,12 @@ export class MicrosoftGraphClient {
   }
 
   createFolder(displayName: string, parentId?: string) {
-    const path = parentId ? `/me/mailFolders/${encodeURIComponent(parentId)}/childFolders` : '/me/mailFolders'
+    const path = parentId ? `${this.base}/mailFolders/${encodeURIComponent(parentId)}/childFolders` : `${this.base}/mailFolders`
     return this.request<GraphFolder>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName, isHidden: false }) })
   }
 
   renameFolder(id: string, displayName: string) {
-    return this.request<GraphFolder>(`/me/mailFolders/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName }) })
+    return this.request<GraphFolder>(`${this.base}/mailFolders/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName }) })
   }
 
   // Graph moves folders with an action; "msgfolderroot" is the top level.
@@ -363,7 +363,7 @@ export class MicrosoftGraphClient {
   }
 
   deleteFolder(id: string) {
-    return this.request<void>(`/me/mailFolders/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    return this.request<void>(`${this.base}/mailFolders/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
   /** Calendars of this mailbox with whether the signed-in user may edit them (shared mailboxes, E40). */

@@ -183,7 +183,10 @@ export class HostedMeetingCoordinator {
     if (link?.state === 'creating') {
       // An earlier attempt may have created the meeting without Aerio hearing back. Search first; if the search
       // itself fails, nothing is created.
-      const found = await connector.findMeeting(request)
+      // Search with the schedule the unconfirmed attempt sent (a connector may search around the meeting time),
+      // and with the new one when the time was changed before this retry.
+      const moved = Date.parse(link.request.start) !== Date.parse(request.start) || Date.parse(link.request.end) !== Date.parse(request.end)
+      const found = await connector.findMeeting(link.request) ?? (moved ? await connector.findMeeting(request) : undefined)
       if (found) {
         this.store.created(request.requestId, found, link.request)
         this.options.log?.('hosted-meeting-recovered', { provider, calendarId: calendar.id })

@@ -70,6 +70,28 @@ describe('shared mailbox IPC', () => {
     await expect(h.invoke('mailbox-owners:resolve-held', 'op-1', 'ignore')).rejects.toThrow(/retry or discard/)
   })
 
+  it('validates folder changes in other mailboxes and passes them on keyed by owner', async () => {
+    const h = harness()
+    await h.invoke('mailbox-owners:folder-create', { accountId: 'a', ownerId: 'mbx-1', parentFolderId: 'F1', name: '  Projects ', color: '#fff' })
+    await h.invoke('mailbox-owners:folder-create', { accountId: 'a', ownerId: 'public', name: 'General' })
+    await h.invoke('mailbox-owners:folder-rename', { accountId: 'a', ownerId: 'mbx-1', folderId: 'F2', name: 'Clients' })
+    await h.invoke('mailbox-owners:folder-delete', { accountId: 'a', ownerId: 'mbx-1', folderId: 'F2', confirmNonEmpty: true })
+    await h.invoke('mailbox-owners:folder-delete', { accountId: 'a', ownerId: 'mbx-1', folderId: 'F3', confirmNonEmpty: 'yes' })
+    expect(h.request.mock.calls.map(([command]) => command)).toEqual([
+      { type: 'owners:folder-create', payload: { accountId: 'a', ownerId: 'mbx-1', parentFolderId: 'F1', name: 'Projects' } },
+      { type: 'owners:folder-create', payload: { accountId: 'a', ownerId: 'public', name: 'General' } },
+      { type: 'owners:folder-rename', payload: { accountId: 'a', ownerId: 'mbx-1', folderId: 'F2', name: 'Clients' } },
+      { type: 'owners:folder-delete', payload: { accountId: 'a', ownerId: 'mbx-1', folderId: 'F2', confirmNonEmpty: true } },
+      { type: 'owners:folder-delete', payload: { accountId: 'a', ownerId: 'mbx-1', folderId: 'F3' } }
+    ])
+    await expect(h.invoke('mailbox-owners:folder-create', { accountId: 'a', ownerId: 'mbx-1', name: '   ' })).rejects.toThrow(/folder name/)
+    await expect(h.invoke('mailbox-owners:folder-create', { accountId: 'a', ownerId: 'mbx-1', name: 'a\u0000b' })).rejects.toThrow(/folder name/)
+    await expect(h.invoke('mailbox-owners:folder-create', { accountId: 'a', name: 'Projects' })).rejects.toThrow(/valid shared mailbox/)
+    await expect(h.invoke('mailbox-owners:folder-rename', { accountId: 'a', ownerId: 'mbx-1', name: 'Clients' })).rejects.toThrow(/valid folder/)
+    await expect(h.invoke('mailbox-owners:folder-delete', 'F2')).rejects.toThrow(/folder to delete/)
+    expect(h.request).toHaveBeenCalledTimes(5)
+  })
+
   it('refuses every request while Aerio is locked', async () => {
     const h = harness(true)
     for (const channel of h.handlers.keys()) await expect(Promise.resolve().then(() => h.invoke(channel, 'a'))).rejects.toThrow(/Unlock Aerio/)

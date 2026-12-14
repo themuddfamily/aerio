@@ -318,6 +318,11 @@ const api: AerioDesktopApi = {
       remove: (accountId, address) => ipcRenderer.invoke('mailbox-owners:remove-delegate', accountId, address),
       setMeetingDelivery: (accountId, delivery) => ipcRenderer.invoke('mailbox-owners:meeting-delivery', accountId, delivery)
     },
+    folders: {
+      create: (input) => ipcRenderer.invoke('mailbox-owners:folder-create', input),
+      rename: (input) => ipcRenderer.invoke('mailbox-owners:folder-rename', input),
+      delete: (input) => ipcRenderer.invoke('mailbox-owners:folder-delete', input)
+    },
     held: {
       list: (accountId) => ipcRenderer.invoke('mailbox-owners:held', accountId),
       resolve: (operationId, decision) => ipcRenderer.invoke('mailbox-owners:resolve-held', operationId, decision)

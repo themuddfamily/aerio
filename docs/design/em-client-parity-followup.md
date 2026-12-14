@@ -10,7 +10,7 @@ REA's summary-first managed inspections retained the original Evidence. Resource
 
 **Evidence strengths:** decoded fields, method bodies, CIL call edges, and loaded literals establish shipped structures/code paths. Packaged form/resource names establish UI inventory only; their user-facing semantics are corroborated by official documentation. None of these observations proves runtime success, licensing availability, server compatibility, or complete feature coverage. The prior main-assembly member-budget limitation remains; this pass uses its resource inventory and smaller assemblies rather than claiming full main-assembly code coverage. No native disassembler session was opened.
 
-Aerio gaps below are bounded findings from its current production contracts, renderer, stores, workers, and connectors. Proposed ordering, recovery, validation, and security details in [ROADMAP.md](../../ROADMAP.md) are Aerio design requirements, not claims about eM Client behavior.
+Aerio gaps below are bounded findings from its current production contracts, renderer, stores, workers, and connectors. Proposed ordering, recovery, validation, and security details in the retired E31–E48 roadmap (see the [changelog](../../CHANGELOG.md) for what was built) are Aerio design requirements, not claims about eM Client behavior.
 
 ## Artifact identities
 

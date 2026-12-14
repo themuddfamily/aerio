@@ -51,6 +51,8 @@ export interface EwsFolder {
   canCreateContents?: boolean
   canModify?: boolean
   canDelete?: boolean
+  /** EffectiveRights CreateHierarchy: subfolders may be created in this folder. */
+  canCreateHierarchy?: boolean
   /** EffectiveRights Read (false for folders that are visible but not readable). */
   canRead?: boolean
 }
@@ -118,7 +120,7 @@ export function parseFolder(element: XmlElement, distinguished?: string): EwsFol
     ...(tNumber(element, 'ChildFolderCount') !== undefined ? { childFolderCount: tNumber(element, 'ChildFolderCount') } : {}),
     ...(tNumber(element, 'UnreadCount') !== undefined ? { unreadCount: tNumber(element, 'UnreadCount') } : {}),
     ...(distinguished ? { distinguished } : {}),
-    ...(rights ? { canCreateContents: tBool(rights, 'CreateContents') ?? true, canModify: tBool(rights, 'Modify') ?? true, canDelete: tBool(rights, 'Delete') ?? true, canRead: tBool(rights, 'Read') ?? true } : {})
+    ...(rights ? { canCreateContents: tBool(rights, 'CreateContents') ?? true, canModify: tBool(rights, 'Modify') ?? true, canDelete: tBool(rights, 'Delete') ?? true, canRead: tBool(rights, 'Read') ?? true, canCreateHierarchy: tBool(rights, 'CreateHierarchy') ?? true } : {})
   }
 }
 

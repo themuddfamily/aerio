@@ -92,7 +92,7 @@ IMAP/SMTP is a mail protocol and does not imply Calendar or Contacts APIs. These
 
 ## Online meeting coverage
 
-Zoom and Webex meetings are scheduled through the host's own account and written onto a Google or Microsoft calendar event, so run `MEET-02` and `MEET-03` once on each calendar provider. These rows are Beta. They are not part of the public-beta release gate, and `npm run verify:live-evidence` does not check them yet. Record runs in the execution log like any other scenario. No evidence has been recorded.
+Zoom and Webex meetings are scheduled through the host's own account and written onto a Google or Microsoft calendar event, so run `MEET-02` and `MEET-03` once on each calendar provider. These rows are Beta and are not part of the public-beta release gate. [Zoom and Webex live checks](meeting-host-live-checks.md) gives the app registrations, the opt-in runner (`npm run test:live:meetings`, Partial results only), and the manual procedure that a Pass requires. Record runs in the execution log like any other scenario. `npm run test:live-matrix` checks that recorded Zoom and Webex rows are complete, and `npm run verify:live-evidence` fails while the latest recorded run of one of these scenarios is a Fail, or when a cell changed to Required has no Pass. No evidence has been recorded.
 
 | Host | MEET-01 | MEET-02 | MEET-03 | MEET-04 | MEET-05 |
 | --- | --- | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ On-premises Exchange uses EWS ([exchange-ews.md](../features/mail/exchange-ews.m
 | `EWS-SYNC-01` | Large folders and checkpoints | A folder with more than 512 items synchronizes completely in 100-item pages; killing Aerio mid-folder resumes from the saved page; invalidating the sync state (mailbox move or server restore) relists the folder without duplicates or stale items. |
 | `EWS-CONFLICT-01` | ChangeKey conflicts | An event and a contact edited in Outlook before a stale Aerio edit or delete reach review with the server version shown; both resolutions converge in Outlook and OWA. |
 
-Use account aliases starting with `exchange-2016-`, `exchange-2019-`, or `exchange-se-`. Exchange is not part of the release gate checked by `verify:live-evidence` until it moves from Beta to Required.
+Use account aliases starting with `exchange-2016-`, `exchange-2019-`, or `exchange-se-`. Exchange is not part of the release gate checked by `verify:live-evidence` until it moves from Beta to Required; until then only a recorded Exchange `Fail` blocks that gate. [exchange-live-validation.md](exchange-live-validation.md) gives the server prerequisites, the opt-in runner (`npm run test:live:exchange`), the manual steps for each `EWS-*` scenario, and `npm run verify:live-evidence:exchange`, which requires a recorded Pass for every cell of this table.
 
 | Server | EWS-DISC-01 | EWS-AUTH-01 | EWS-SYNC-01 | EWS-CONFLICT-01 | AUTH-02 | SYNC-02 | SYNC-03 | SYNC-04 | SYNC-05 | SYNC-09 | DRAFT-01 | DRAFT-04 | SEND-01 | SEND-02 | CAL-01 | CAL-02 | CAL-WRITE-01 | CAL-WRITE-02 | CONTACT-01 | CONTACT-WRITE-01 | CONTACT-WRITE-02 | PROD-SYNC-01 | PROD-FAIL-01 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ Use account aliases starting with `exchange-2016-`, `exchange-2019-`, or `exchan
 | exchange-2019 | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta |
 | exchange-se | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta | Beta |
 
-No Exchange results have been recorded yet.
+No Exchange results have been recorded yet: no scenario in this table has been run against a real Exchange server. The fixture tests and the runner's own tests use an in-process responder on `127.0.0.1` and are not live results.
 
 ## Organization directory coverage
 

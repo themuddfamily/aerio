@@ -29,6 +29,8 @@ export async function probeGraphMailbox(client: GraphClient, ownerId: string, di
     throw error
   }
   const downgraded = new Map(previous.filter((folder) => folder.kind === 'mail').map((folder) => [folder.folderId, folder]))
+  // A calendar that refused a change stays read-only the same way, even when Graph still reports canEdit.
+  const refusedCalendars = new Map(previous.filter((folder) => folder.kind === 'calendar' && folder.access === 'read' && folder.error).map((folder) => [folder.folderId, folder.error!]))
   const ids = new Set(folders.map((folder) => folder.id))
   const access: MailboxFolderAccess[] = folders.map((folder) => {
     const before = downgraded.get(folder.id)
@@ -48,7 +50,9 @@ export async function probeGraphMailbox(client: GraphClient, ownerId: string, di
   })
   try {
     for (const calendar of await client.listCalendars()) {
-      access.push({ folderId: calendar.id, name: calendar.name, kind: 'calendar', access: calendar.canEdit ? 'write' : 'read', canCreate: Boolean(calendar.canEdit), canModify: Boolean(calendar.canEdit), canDelete: Boolean(calendar.canEdit), ...(calendar.isDefaultCalendar ? { distinguished: 'calendar' } : {}) })
+      const refused = refusedCalendars.get(calendar.id)
+      const canEdit = Boolean(calendar.canEdit) && !refused
+      access.push({ folderId: calendar.id, name: calendar.name, kind: 'calendar', access: canEdit ? 'write' : 'read', canCreate: canEdit, canModify: canEdit, canDelete: canEdit, ...(calendar.isDefaultCalendar ? { distinguished: 'calendar' } : {}), ...(refused ? { error: refused } : {}) })
     }
   } catch (error) {
     if (!(error instanceof MicrosoftGraphError)) throw error
@@ -118,6 +122,24 @@ export async function syncGraphOwner(ctx: OwnerSyncContext, client: GraphClient)
 /** Applies a queued action to shared-mailbox messages; move destinations are folders of the same mailbox. */
 export async function applyOwnerGraphAction(client: Pick<MicrosoftGraphClient, 'applyAction'>, ids: string[], kind: MailActionKind, destinationFolderId?: string) {
   await client.applyAction(ids, kind, destinationFolderId)
+}
+
+// --- Folder management ---------------------------------------------------------------------------------
+
+type GraphFolderClient = Pick<MicrosoftGraphClient, 'folder' | 'createFolder' | 'renameFolder' | 'deleteFolder'>
+
+/** POST /users/{address}/mailFolders[/{parent}/childFolders]. */
+export async function createOwnerGraphFolder(client: GraphFolderClient, name: string, parentFolderId?: string) {
+  return (await client.createFolder(name, parentFolderId)).id
+}
+
+export async function renameOwnerGraphFolder(client: GraphFolderClient, folderId: string, name: string) {
+  await client.renameFolder(folderId, name)
+}
+
+/** DELETE /users/{address}/mailFolders/{id}; Graph moves the folder to that mailbox's Deleted Items. */
+export async function deleteOwnerGraphFolder(client: GraphFolderClient, folderId: string) {
+  await client.deleteFolder(folderId)
 }
 
 export interface GraphDelegatedSendInput {

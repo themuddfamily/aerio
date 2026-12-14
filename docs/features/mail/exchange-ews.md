@@ -146,3 +146,5 @@ The suites use `electron/exchange/ews-fixture-server.ts`, a `node:http` SOAP res
 ## Live-server validation
 
 [docs/testing/live-provider-test-matrix.md](../../testing/live-provider-test-matrix.md#exchange-server-ews-coverage) lists the Exchange accounts, scenarios (`EWS-DISC-01`, `EWS-AUTH-01`, `EWS-SYNC-01`, `EWS-CONFLICT-01`, and the shared mail/calendar scenarios), and the coverage table for Exchange 2016, 2019, and Subscription Edition. No live results have been recorded. Exchange stays at the Beta gate until dated Pass evidence exists for each server version.
+
+[docs/testing/exchange-live-validation.md](../../testing/exchange-live-validation.md) is the procedure for whoever has the servers: the prerequisites, the opt-in runner (`npm run test:live:exchange`, in `scripts/live/exchange-live-runner.mjs`), the manual steps that complete each `EWS-*` scenario, and `npm run verify:live-evidence:exchange` to check the recorded rows. The runner's checks count as Partial evidence only, and it refuses the loopback fixture.

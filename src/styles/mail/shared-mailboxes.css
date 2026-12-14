@@ -14,7 +14,10 @@
 .shared-mailbox-note { margin: 4px 0; color: var(--muted); font-size: 10.5px; }
 .shared-mailbox-folders { width: 100%; border-collapse: collapse; font-size: 10.5px; }
 .shared-mailbox-folders th, .shared-mailbox-folders td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: start; }
-.shared-mailbox-attach, .delegate-add, .delegate-permissions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 6px 0; }
+.shared-mailbox-folder-manager { display: grid; gap: 6px; }
+.shared-mailbox-folders .settings-actions { gap: 4px; }
+.shared-mailbox-folders .settings-actions .button { padding: 2px 5px; }
+.shared-mailbox-attach, .shared-mailbox-folder-edit, .delegate-add, .delegate-permissions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 6px 0; }
 .public-folder-browser, .delegation-editor { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .public-folder-name { flex: 1; min-width: 0; }
 .public-folder-subscribe { display: flex; align-items: center; gap: 4px; font-size: 10.5px; white-space: nowrap; }

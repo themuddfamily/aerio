@@ -52,7 +52,7 @@ import { pop3SmtpConfig } from '../pop3/pop3-settings'
 import { MailArchiveService } from '../archive/mail-archive'
 import { removeArchivedMessages } from '../archive/mail-archive-removal'
 import { scanMailDuplicates } from '../mail-duplicates'
-import { commitDownloadedRaw, downloadGmailMessage, downloadGraphMessage, downloadImapMessage, removePartialDownloads, upgradeStoredMessage, type RawMessageInput } from '../offline/offline-download'
+import { commitDownloadedRaw, downloadGmailMessage, downloadGraphMessage, downloadImapMessage, exchangeSyncScope, removePartialDownloads, upgradeStoredMessage, type RawMessageInput } from '../offline/offline-download'
 import { createOfflineCommands, type OfflineCommands } from '../offline/offline-commands'
 import { earliestStart, gmailAfterQuery, messageLocations, startForLocations } from '@shared/mail/offline-sync'
 import { imapMessageLabels } from '../providers/imap-client'
@@ -336,7 +336,7 @@ function localStoreDeps() {
 // Offline download and synchronization scope (E36). Without the offline
 // store every download path behaves like the original full download.
 let offlineCommandsInstance: OfflineCommands | undefined
-const offlineClients = { gmail: clientFor, microsoft: microsoftClientFor, imap: imapClientFor }
+const offlineClients = { gmail: clientFor, microsoft: microsoftClientFor, imap: imapClientFor, exchange: exchangeClientFor }
 function offlineDeps() {
   if (!database) throw new Error('Database is not initialized')
   return { database, storeRaw: (accountId: string, message: RawMessageInput) => parseRawAndStore(accountId, message) }
@@ -914,13 +914,17 @@ async function syncMicrosoftAccount(accountId: string) {
 
 async function syncExchangeAccount(accountId: string) {
   if (!database) throw new Error('Database is not initialized')
+  const client = await exchangeClientFor(accountId)
+  const scope = offlineContext(accountId)
   const result = await syncExchangeMail({
     accountId,
     database,
-    client: await exchangeClientFor(accountId),
+    client,
     store: (message) => parseRawAndStore(accountId, message),
     progress: (phase, message) => progress(accountId, phase, message),
-    checkpoint: () => assertCanSync(accountId)
+    checkpoint: () => assertCanSync(accountId),
+    // Sync window, per-folder download modes and queued content upgrades (E36).
+    ...(scope ? { scope: exchangeSyncScope(offlineDeps(), client, accountId, scope) } : {})
   })
   database.setAccountHistory(accountId, `ews:${Date.now()}`, true)
   progress(accountId, 'complete', 'Up to date')
@@ -1031,11 +1035,14 @@ async function runOperations() {
     // Duplicate cleanup trashes single messages; every other operation covers whole conversations.
     const messageIds = row.message_ids_json ? JSON.parse(String(row.message_ids_json)) as string[] : undefined
     // Unsupported providers retain local-only pins; verified IMAP keyword pins use the durable queue.
-    if (mailProviderKeepsFoldersLocally(database.getAccount(accountId)?.provider) || (isPinMailAction(kind) && database.getAccount(accountId)?.provider !== 'imap')) {
+    // An automatic-archive removal (E31) is a real server change even for POP3, so it is never completed locally.
+    if ((mailProviderKeepsFoldersLocally(database.getAccount(accountId)?.provider) && !row.archive_removal) || (isPinMailAction(kind) && database.getAccount(accountId)?.provider !== 'imap')) {
       database.updateOperation(id, 'succeeded')
       emit({ type: 'operation', payload: { id, accountId, kind, status: 'succeeded' } })
       continue
     }
+    // A POP3 maildrop admits one session: the removal waits for a running mail check without using up an attempt.
+    if (row.archive_removal && database.getAccount(accountId)?.provider === 'pop3' && pop3Service().busy(accountId)) continue
     database.updateOperation(id, 'running')
     emit({ type: 'operation', payload: { id, accountId, kind, status: 'running' } })
     try {
@@ -1057,6 +1064,8 @@ async function runOperations() {
           gmail: () => clientFor(accountId),
           microsoft: () => microsoftClientFor(accountId),
           imap: () => imapClientFor(accountId),
+          exchange: () => exchangeClientFor(accountId),
+          pop3: () => ({ removeFromServer: (ids) => pop3Service().removeFromServer(accountId, ids) }),
           microsoftDeletedItems: database.getProviderState<MicrosoftProviderState>(accountId, { deltaLinks: {} }).specialFolders?.deleteditems
         }, archiveRemoval)
       } else if (isPinMailAction(kind)) {

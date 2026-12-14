@@ -3,6 +3,9 @@ import {
   DELEGATE_FOLDERS,
   isEmailAddress,
   type AttachMailboxInput,
+  type CreateOwnerFolderInput,
+  type DeleteOwnerFolderInput,
+  type RenameOwnerFolderInput,
   type DelegateFolderPermission,
   type MailboxDelegate,
   type MailboxSendMode,
@@ -61,6 +64,32 @@ export function validateUpdateMailbox(value: unknown): UpdateMailboxOwnerInput {
   const name = displayName(input.displayName)
   const mode = sendMode(input.sendMode)
   return { accountId: id(input.accountId, 'mail account', 200), ownerId: id(input.ownerId, 'shared mailbox', 100), ...(name ? { displayName: name } : {}), ...(mode ? { sendMode: mode } : {}) }
+}
+
+const folderName = (value: unknown) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > 255 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error('Enter a folder name of at most 255 characters')
+  return value.trim()
+}
+
+export function validateCreateOwnerFolder(value: unknown): CreateOwnerFolderInput {
+  const input = object(value, 'Choose where to create the folder')
+  return {
+    accountId: id(input.accountId, 'mail account', 200), ownerId: id(input.ownerId, 'shared mailbox', 100), name: folderName(input.name),
+    ...(input.parentFolderId !== undefined && input.parentFolderId !== null ? { parentFolderId: id(input.parentFolderId, 'parent folder', 1_000) } : {})
+  }
+}
+
+export function validateRenameOwnerFolder(value: unknown): RenameOwnerFolderInput {
+  const input = object(value, 'Choose a folder to rename')
+  return { accountId: id(input.accountId, 'mail account', 200), ownerId: id(input.ownerId, 'shared mailbox', 100), folderId: id(input.folderId, 'folder', 1_000), name: folderName(input.name) }
+}
+
+export function validateDeleteOwnerFolder(value: unknown): DeleteOwnerFolderInput {
+  const input = object(value, 'Choose a folder to delete')
+  return {
+    accountId: id(input.accountId, 'mail account', 200), ownerId: id(input.ownerId, 'shared mailbox', 100), folderId: id(input.folderId, 'folder', 1_000),
+    ...(input.confirmNonEmpty === true ? { confirmNonEmpty: true } : {})
+  }
 }
 
 export function validateDelegate(value: unknown): MailboxDelegate {
@@ -134,6 +163,10 @@ export function registerMailboxOwnerIpc(options: MailboxOwnerIpcOptions) {
   handle('mailbox-owners:save-delegate', async (input) => request({ type: 'owners:save-delegate', payload: validateSaveDelegate(input) }))
   handle('mailbox-owners:remove-delegate', async (accountId, delegate) => request({ type: 'owners:remove-delegate', payload: { accountId: id(accountId, 'mail account', 200), address: address(delegate, 'delegate address') } }))
   handle('mailbox-owners:meeting-delivery', async (accountId, delivery) => request({ type: 'owners:meeting-delivery', payload: { accountId: id(accountId, 'mail account', 200), delivery: validateMeetingDelivery(delivery) } }))
+  // Mail folder changes in another mailbox or a public folder; calendars and contacts are not affected.
+  handle('mailbox-owners:folder-create', async (input) => request({ type: 'owners:folder-create', payload: validateCreateOwnerFolder(input) }))
+  handle('mailbox-owners:folder-rename', async (input) => request({ type: 'owners:folder-rename', payload: validateRenameOwnerFolder(input) }))
+  handle('mailbox-owners:folder-delete', async (input) => request({ type: 'owners:folder-delete', payload: validateDeleteOwnerFolder(input) }))
   handle('mailbox-owners:held', async (accountId) => request({ type: 'owners:held', payload: accountId === undefined ? {} : { accountId: id(accountId, 'mail account', 200) } }))
   handle('mailbox-owners:resolve-held', async (operationId, decision) => {
     if (decision !== 'retry' && decision !== 'discard') throw new Error('Choose to retry or discard the change')

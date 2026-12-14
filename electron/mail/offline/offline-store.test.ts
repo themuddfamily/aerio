@@ -33,9 +33,11 @@ describe('offline scope store (E36)', () => {
     expect(() => store.setAccountPolicy('local-folders', { downloadMode: 'headers', window: { unit: 'all', amount: 0 } })).toThrow('always available offline')
     expect(() => store.setFolderOverride('pop3-1', 'INBOX', { downloadMode: 'headers' })).toThrow('always available offline')
     addAccount(database, 'exchange', 'ews-1')
-    expect(store.settings('ews-1')).toMatchObject({ supported: false, unsupportedReason: expect.stringMatching(/Exchange accounts always download full offline content/) })
-    expect(() => store.setAccountPolicy('ews-1', { downloadMode: 'headers', window: { unit: 'all', amount: 0 } })).toThrow('not available for them yet')
-    expect(store.policyCount()).toBe(1)
+    // On-premises Exchange (EWS) accounts are scoped like the other server providers.
+    expect(store.settings('ews-1')).toMatchObject({ supported: true, defaults: { downloadMode: 'full', window: { unit: 'all' } } })
+    expect(store.settings('ews-1').unsupportedReason).toBeUndefined()
+    expect(store.setAccountPolicy('ews-1', { downloadMode: 'headers', window: { unit: 'all', amount: 0 } }).defaults.downloadMode).toBe('headers')
+    expect(store.policyCount()).toBe(2)
   })
 
   it('narrowing reclaims bodies and originals but keeps header rows, drafts, pending writes and provider-shared copies', async () => {
@@ -94,6 +96,17 @@ describe('offline scope store (E36)', () => {
     expect(database.offline.evict('local-folders', { defaults: { downloadMode: 'headers', window: { unit: 'days', amount: 1 } }, overrides: [], extensions: [] })).toEqual({ messages: 0, bytes: 0 })
     expect(existsSync(path)).toBe(true)
     expect(database.offline.searchCoverage('local-folders', true, false)).toEqual({ accountId: 'local-folders', complete: true, serverSearch: false, reasons: [] })
+  })
+
+  it('never evicts mail of a shared mailbox or public folder', async () => {
+    const { database } = offlineDatabase()
+    const shared = await seedFull(database, 'account-1', { id: 'shared', date: daysAgo(90), labels: ['owner:team:inbox'] })
+    const own = await seedFull(database, 'account-1', { id: 'own', date: daysAgo(90), labels: ['INBOX'] })
+    database.offline.setAccountPolicy('account-1', { downloadMode: 'headers', window: { unit: 'days', amount: 30 } })
+    expect(database.offline.evict('account-1', database.offline.context('account-1')).messages).toBe(1)
+    expect(existsSync(own)).toBe(false)
+    expect(existsSync(shared)).toBe(true)
+    expect(database.getThread('account-1', 'thread-shared').messages[0].text).toContain('Body of shared')
   })
 
   it('plans upgrades when a policy widens and queues them for download', async () => {

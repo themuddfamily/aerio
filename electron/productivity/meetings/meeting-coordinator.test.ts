@@ -196,6 +196,28 @@ describe('duplicate prevention', () => {
     expect(connector.createMeeting).toHaveBeenCalledTimes(2)
   })
 
+  it('searches with the schedule the unconfirmed attempt sent when the event time changed before the retry', async () => {
+    connector.createMeeting.mockRejectedValueOnce(timedOut())
+    await expect(coordinator.prepare(googleCalendar, event({ conference: zoomRequest }))).rejects.toThrow(/did not confirm/)
+    const moved = event({ conference: zoomRequest, start: '2026-03-09T14:00:00.000Z', end: '2026-03-09T14:45:00.000Z' })
+    // A connector that searches around the meeting time finds the first attempt only in its original window.
+    connector.findMeeting.mockImplementation(async (request: OnlineMeetingRequest) => request.start === '2026-03-02T14:00:00.000Z' ? zoomMeeting : undefined)
+    const retry = await coordinator.prepare(googleCalendar, moved)
+    expect(connector.findMeeting.mock.calls[0][0]).toMatchObject({ requestId, start: '2026-03-02T14:00:00.000Z' })
+    expect(connector.createMeeting).toHaveBeenCalledTimes(1)
+    // The recovered meeting is moved to the new time instead of a second one being created.
+    expect(connector.updateMeeting).toHaveBeenCalledWith(zoomMeeting, expect.objectContaining({ start: '2026-03-09T14:00:00.000Z' }))
+    expect(retry.event.conference?.joinUrl).toBe(zoomMeeting.joinUrl)
+  })
+
+  it('also searches the new time when the original window has no meeting, before creating', async () => {
+    connector.createMeeting.mockRejectedValueOnce(timedOut())
+    await expect(coordinator.prepare(googleCalendar, event({ conference: zoomRequest }))).rejects.toThrow(/did not confirm/)
+    await coordinator.prepare(googleCalendar, event({ conference: zoomRequest, start: '2026-03-09T14:00:00.000Z', end: '2026-03-09T14:45:00.000Z' }))
+    expect(connector.findMeeting.mock.calls.map(([request]) => (request as OnlineMeetingRequest).start)).toEqual(['2026-03-02T14:00:00.000Z', '2026-03-09T14:00:00.000Z'])
+    expect(connector.createMeeting).toHaveBeenCalledTimes(2)
+  })
+
   it('forgets a definitely refused attempt, so the retry does not need a search', async () => {
     connector.createMeeting.mockRejectedValueOnce(new MeetingHostRequestError('Zoom refused this request', 403, false))
     await expect(coordinator.prepare(googleCalendar, event({ conference: zoomRequest }))).rejects.toThrow('Zoom refused this request')

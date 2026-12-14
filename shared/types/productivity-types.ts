@@ -15,6 +15,11 @@ export interface SyncedCalendar {
   color: string
   primary: boolean
   canWrite: boolean
+  /**
+   * A calendar of an attached Microsoft 365 shared mailbox (E40): its events are read and written under
+   * /users/{address}. `revoked` means access to the mailbox was removed and this is the cached, read-only copy.
+   */
+  sharedMailbox?: { ownerId: string; address: string; displayName: string; revoked?: boolean }
   /** Google Calendar defaults, resolved when an event uses the calendar defaults. */
   defaultEventReminders?: number[]
   // Online meeting capability reported by the provider (E25); absent on calendars synced before E25.
@@ -38,6 +43,8 @@ export interface SyncedCalendarEvent extends CalendarEvent {
   accountId: string
   provider: ProductivityProvider
   readOnly: boolean
+  /** Provider revision (Graph changeKey) of events in shared-mailbox calendars, checked before a write. */
+  revision?: string
   // The iCalendar UID the provider reports (Google iCalUID, Microsoft uid/iCalUId), used to match incoming
   // invitations. Kept apart from `sourceUid` because synced instances of one series share it.
   icalUid?: string

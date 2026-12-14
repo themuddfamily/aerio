@@ -15,8 +15,9 @@ import type { Pop3StoredSettings } from './pop3-store'
 // its checkpoint row in one database transaction. A crash or dropped
 // connection therefore loses at most the message in flight, which is
 // downloaded again next time; nothing is stored twice. Messages are removed
-// from the server only by the retention policy, only after their checkpoint
-// is committed and flushed to disk, and only when the server confirms QUIT.
+// from the server only by the retention policy or by automatic archiving
+// (removeFromServer), only after their checkpoint is committed and flushed to
+// disk, and only when the server confirms QUIT.
 
 export const POP3_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
@@ -109,7 +110,76 @@ export class Pop3Service {
     this.deps.emitProgress(value)
   }
 
-  async sync(accountId: string): Promise<Pop3SyncResult> {
+  private readonly sessions = new Map<string, Promise<unknown>>()
+
+  /** A POP3 maildrop admits one session at a time, so an account's mail check and archive removal never overlap. */
+  private exclusive<T>(accountId: string, task: () => Promise<T>): Promise<T> {
+    const result = (this.sessions.get(accountId) ?? Promise.resolve()).then(task)
+    const tail = result.then(() => undefined, () => undefined)
+    this.sessions.set(accountId, tail)
+    void tail.then(() => { if (this.sessions.get(accountId) === tail) this.sessions.delete(accountId) })
+    return result
+  }
+
+  /** Whether a mail check or archive removal currently holds this account's maildrop. */
+  busy(accountId: string) {
+    return this.sessions.has(accountId)
+  }
+
+  sync(accountId: string): Promise<Pop3SyncResult> {
+    return this.exclusive(accountId, () => this.download(accountId))
+  }
+
+  /**
+   * Removes the server copies of exactly these downloaded messages, for
+   * automatic archiving. POP3 has no Trash, so this is always a permanent
+   * DELE. Like retention, the removals are recorded and flushed to disk
+   * first, and count only once the server confirms QUIT. It resolves only
+   * when every listed message is off the server: one with no checkpoint row
+   * (never downloaded from the server, such as a sent copy), one already
+   * removed by the retention policy, and one the server no longer lists have
+   * no server copy, which is a deliberate no-op. Anything else throws, so the
+   * caller keeps the removal queued.
+   */
+  removeFromServer(accountId: string, messageIds: string[]): Promise<{ removed: number; absent: number }> {
+    return this.exclusive(accountId, async () => {
+      const store = this.database.pop3
+      const copies = store.serverCopies(accountId, messageIds)
+      // No connection is opened when no message has a server copy on record.
+      if (!copies.length) return { removed: 0, absent: messageIds.length }
+      const session = await this.open(accountId)
+      try {
+        const numbers = new Map([...await session.uidl()].map(([number, uidl]) => [uidl, number]))
+        const present = copies.filter((copy) => numbers.has(copy.uidl))
+        if (!present.length) {
+          await session.quit().catch(() => false)
+          return { removed: 0, absent: messageIds.length }
+        }
+        store.markArchiveRemovalPending(accountId, present.map((copy) => copy.uidl))
+        if (!store.flushToDisk()) throw new Error('The mail database could not be flushed to disk, so nothing was removed from the POP3 server')
+        const marked: string[] = []
+        let refused: string | undefined
+        for (const copy of present) {
+          try {
+            await session.dele(numbers.get(copy.uidl)!)
+            marked.push(copy.uidl)
+          } catch (error) {
+            if (!(error instanceof Pop3Error) || error.kind !== 'command') throw error
+            refused = error.message
+          }
+        }
+        // Without a confirmed QUIT the server rolls the DELEs back; they stay pending and the caller retries.
+        if (!await session.quit() && marked.length) throw new Error('The POP3 server did not confirm the end of the session, so the archived messages were not removed from it')
+        store.markRemoved(accountId, marked)
+        if (refused !== undefined) throw new Error(`The POP3 server refused to delete ${(present.length - marked.length).toLocaleString()} archived message${present.length - marked.length === 1 ? '' : 's'}: ${refused}`)
+        return { removed: marked.length, absent: messageIds.length - marked.length }
+      } finally {
+        session.close()
+      }
+    })
+  }
+
+  private async download(accountId: string): Promise<Pop3SyncResult> {
     const settings = this.settingsFor(accountId)
     const target = this.target(accountId, settings.destination)
     const store = this.database.pop3

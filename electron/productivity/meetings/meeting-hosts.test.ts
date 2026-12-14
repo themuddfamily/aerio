@@ -331,12 +331,35 @@ describe('Webex meeting connector', () => {
     await connector.updateMeeting(meeting, { ...request, start: '2026-03-02T15:00:00.000Z', end: '2026-03-02T15:30:00.000Z' })
     await connector.deleteMeeting(meeting)
     expect(calls(fetchMock)).toEqual([
-      ['https://webexapis.com/v1/meetings', 'POST', { title: 'Planning', agenda: `Scheduled from Aerio (reference aerio-${requestId})`, start: '2026-03-02T14:00:00Z', end: '2026-03-02T14:45:00Z', timezone: 'Europe/London' }],
-      ['https://webexapis.com/v1/meetings?from=2026-03-01T14%3A00%3A00Z&to=2026-03-03T14%3A45%3A00Z&max=100', 'GET', undefined],
-      ['https://webexapis.com/v1/meetings/series-1', 'PUT', { title: 'Planning', agenda: `Scheduled from Aerio (reference aerio-${requestId})`, start: '2026-03-02T15:00:00Z', end: '2026-03-02T15:30:00Z', timezone: 'Europe/London', password: 'BgJep@43' }],
+      ['https://webexapis.com/v1/meetings', 'POST', { title: 'Planning', agenda: `Scheduled from Aerio (reference aerio-${requestId})`, integrationTags: [`aerio-${requestId}`], start: '2026-03-02T14:00:00Z', end: '2026-03-02T14:45:00Z', timezone: 'Europe/London' }],
+      [`https://webexapis.com/v1/meetings?from=2026-03-01T14%3A00%3A00Z&to=2026-03-03T14%3A45%3A00Z&max=100&integrationTag=aerio-${requestId}`, 'GET', undefined],
+      ['https://webexapis.com/v1/meetings/series-1', 'PUT', { title: 'Planning', agenda: `Scheduled from Aerio (reference aerio-${requestId})`, integrationTags: [`aerio-${requestId}`], start: '2026-03-02T15:00:00Z', end: '2026-03-02T15:30:00Z', timezone: 'Europe/London', password: 'BgJep@43' }],
       ['https://webexapis.com/v1/meetings/series-1', 'DELETE', undefined]
     ])
     expect(mapWebexMeeting({ id: 'x', webLink: 'https://acme.webex.com/x' })).toEqual({ provider: 'webex', meetingId: 'x', joinUrl: 'https://acme.webex.com/x' })
+  })
+
+  it('finds a meeting by its integration tag after the host rewrote the agenda, and never trusts an ignored filter', async () => {
+    const tagged = { ...webexCreated, agenda: 'Rewritten by the host', integrationTags: [`aerio-${requestId}`] }
+    const unrelated = { ...webexCreated, id: 'other', agenda: 'Team sync', integrationTags: ['aerio-ffffffffffffffffffffffffffffffff'] }
+    await expect(webex(vi.fn<FetchFn>(async () => json(200, { items: [unrelated, tagged] }))).findMeeting(request)).resolves.toMatchObject({ meetingId: 'series-1' })
+    // Webex returning unrelated meetings for the tag query (a filter it ignored) is not a match.
+    const ignored = vi.fn<FetchFn>(async () => json(200, { items: [unrelated] }))
+    await expect(webex(ignored).findMeeting(request)).resolves.toBeUndefined()
+    expect(calls(ignored).map(([url]) => String(url).includes('integrationTag='))).toEqual([true, false])
+  })
+
+  it('falls back to the agenda marker when the tag query is refused or empty, and stops on an unknown outcome', async () => {
+    const untagged = vi.fn<FetchFn>(async (url: string) => url.includes('integrationTag=') ? json(200, { items: [] }) : json(200, { items: [webexCreated] }))
+    await expect(webex(untagged).findMeeting(request)).resolves.toMatchObject({ meetingId: 'series-1' })
+    const refused = vi.fn<FetchFn>(async (url: string) => url.includes('integrationTag=') ? json(400, { message: 'Invalid parameter' }) : json(200, { items: [webexCreated] }))
+    await expect(webex(refused).findMeeting(request)).resolves.toMatchObject({ meetingId: 'series-1' })
+    // A search that could not be completed must fail rather than report "no meeting".
+    const unavailable = vi.fn<FetchFn>(async () => json(503, {}))
+    await expect(webex(unavailable).findMeeting(request)).rejects.toMatchObject({ uncertain: true })
+    expect(unavailable).toHaveBeenCalledTimes(1)
+    const limited = vi.fn<FetchFn>(async (url: string) => url.includes('integrationTag=') ? json(200, { items: [] }) : json(429, {}))
+    await expect(webex(limited).findMeeting(request)).rejects.toThrow(/limiting requests/)
   })
 
   it('reports Webex error details', async () => {

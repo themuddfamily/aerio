@@ -2,7 +2,7 @@
 
 Aerio is a calm, modern desktop communications client for Windows. It supports multi-provider mail, writable Google and Microsoft Calendar and Contacts synchronization, connected Google Tasks and Microsoft To Do, and local Contacts, Tasks, and Notes.
 
-Remaining release work and optional future features are tracked in [ROADMAP.md](ROADMAP.md).
+Completed work is recorded in [CHANGELOG.md](CHANGELOG.md). The one open item is live-provider validation, tracked in the [live provider test matrix](docs/testing/live-provider-test-matrix.md): no results are recorded yet for Exchange Server (EWS) or for Zoom and Webex.
 
 ## Real-mail alpha
 

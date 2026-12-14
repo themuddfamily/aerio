@@ -135,6 +135,8 @@ export interface MailArchiveStatus {
   jobs: MailArchiveJob[]
   /** Explains why permanent deletion is unavailable for this provider. */
   deleteUnavailable?: string
+  /** Explains why moving the server copy to Trash is unavailable for this provider (POP3 has no Trash). */
+  trashUnavailable?: string
 }
 
 export interface MailArchivingApi {

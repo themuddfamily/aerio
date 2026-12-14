@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mime } from '../offline/offline-test-fixtures'
+import { EwsFixtureServer } from '../../exchange/ews-fixture-server'
+import { exchangeThreadId } from '../../exchange/ews-mail'
 
 /**
  * The mail worker's provider sync paths under an offline scope (E36), with a
@@ -154,5 +156,48 @@ describe('mail worker offline scope (E36)', () => {
     expect(fake.graph.delta.mock.calls[0][2]).toBeInstanceOf(Date)
     expect(fake.graph.messageFields).toHaveBeenCalledWith('g-new', false)
     expect(fake.graph.messageRaw).not.toHaveBeenCalled()
+  })
+
+  it('Exchange: applies the window to SyncFolderItems, reads header properties, downloads on open and searches with FindItem', async () => {
+    const server = await new EwsFixtureServer({ auth: 'basic' }).start()
+    try {
+      const inbox = server.folder('inbox')
+      const recent = server.addMessage(inbox.id, { subject: 'EWS recent', received: ago(2).toISOString(), body: 'Full body of recent' })
+      const older = server.addMessage(inbox.id, { subject: 'EWS older', received: ago(90).toISOString(), body: 'Quarterly figures' })
+      const mimeRequests = () => server.log.filter((entry) => entry.operation === 'GetItem' && entry.body.includes('IncludeMimeContent'))
+      fake.credentials['ews-1'] = { type: 'exchange', config: { email: 'ada@contoso.test', username: 'CONTOSO\\ada', password: 'Pa55w0rd!', ewsUrl: server.url, auth: 'basic' } }
+      await request({ type: 'accounts:upsert', payload: account('ews-1', 'exchange') })
+      expect(await request({ type: 'offline:settings', payload: { accountId: 'ews-1' } })).toMatchObject({ supported: true })
+      await request({ type: 'offline:set-account-policy', payload: { accountId: 'ews-1', policy: { downloadMode: 'headers', window: { unit: 'days', amount: 30 } } } })
+      await idle('ews-1')
+      await vi.waitFor(async () => expect(await request<any>({ type: 'offline:availability', payload: { accountId: 'ews-1' } })).toMatchObject({ total: 1, headersOnly: 1, full: 0 }))
+      expect(mimeRequests()).toHaveLength(0)
+      expect(server.log.some((entry) => entry.operation === 'GetItem' && entry.body.includes('message:InternetMessageId'))).toBe(true)
+
+      // Opening the header-only message downloads its original; offline it shows the notice instead.
+      const threadId = exchangeThreadId(recent.conversationId, recent.id)
+      await request({ type: 'network', payload: { online: false } })
+      const offlineThread = await request<any>({ type: 'mail:thread', payload: { accountId: 'ews-1', threadId } })
+      expect(offlineThread.messages[0]).toMatchObject({ subject: 'EWS recent', offline: { state: 'headers', notice: 'Not downloaded — connect to load' } })
+      await request({ type: 'network', payload: { online: true } })
+      const thread = await request<any>({ type: 'mail:thread', payload: { accountId: 'ews-1', threadId } })
+      expect(thread.messages[0].text).toContain('Full body of recent')
+      expect(thread.messages[0].offline).toBeUndefined()
+      expect(mimeRequests()).toHaveLength(1)
+
+      // Mail outside the window is reported as not covered by search and is found on the server.
+      const [coverage] = await request<any[]>({ type: 'offline:search-coverage', payload: { accountIds: ['ews-1'] } })
+      expect(coverage).toMatchObject({ complete: false, serverSearch: true })
+      await idle('ews-1')
+      const found = await request<any>({ type: 'offline:server-search', payload: { accountIds: ['ews-1'], query: 'quarterly' } })
+      expect(found).toMatchObject({ matched: 1, added: 1, errors: [] })
+      expect(await request<any>({ type: 'offline:availability', payload: { accountId: 'ews-1' } })).toMatchObject({ total: 2, headersOnly: 1, full: 1, outsideWindow: 1 })
+      // Nothing above changed the mailbox on the server.
+      expect([...server.items.keys()].sort()).toEqual([recent.id, older.id].sort())
+      expect(server.operations().filter((operation) => /^(Delete|Move|Update|Create)/.test(operation))).toEqual([])
+    } finally {
+      await request({ type: 'accounts:disconnect', payload: { accountId: 'ews-1', mode: 'delete' } }).catch(() => undefined)
+      await server.stop()
+    }
   })
 })

@@ -109,6 +109,9 @@ export class MailboxOwnerStore {
         FOREIGN KEY (account_id, owner_id) REFERENCES mail_mailbox_owners(account_id, id) ON DELETE CASCADE
       );
     `)
+    // Folder management in other mailboxes: EffectiveRights CreateHierarchy (NULL when the server reports none).
+    const folderColumns = new Set((this.db.prepare('PRAGMA table_info(mail_mailbox_owner_folders)').all() as { name: string }[]).map((column) => column.name))
+    if (!folderColumns.has('can_create_folders')) this.db.exec('ALTER TABLE mail_mailbox_owner_folders ADD COLUMN can_create_folders INTEGER')
     this.db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(40, ?)').run(nowIso())
   }
 
@@ -143,6 +146,7 @@ export class MailboxOwnerStore {
       canCreate: Boolean(row.can_create),
       canModify: Boolean(row.can_modify),
       canDelete: Boolean(row.can_delete),
+      ...(row.can_create_folders !== null && row.can_create_folders !== undefined ? { canCreateFolders: Boolean(row.can_create_folders) } : {}),
       ...(row.subscribed !== null && row.subscribed !== undefined ? { subscribed: Boolean(row.subscribed) } : {}),
       ...(row.sync_state ? { syncState: String(row.sync_state) } : {}),
       ...(row.error ? { error: String(row.error) } : {})
@@ -203,13 +207,14 @@ export class MailboxOwnerStore {
 
   private writeFolder(accountId: string, ownerId: string, folder: StoredOwnerFolder) {
     this.db.prepare(`
-      INSERT INTO mail_mailbox_owner_folders(account_id,owner_id,folder_id,label_id,parent_folder_id,name,kind,distinguished,access,can_create,can_modify,can_delete,subscribed,sync_state,error)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      INSERT INTO mail_mailbox_owner_folders(account_id,owner_id,folder_id,label_id,parent_folder_id,name,kind,distinguished,access,can_create,can_modify,can_delete,subscribed,sync_state,error,can_create_folders)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(account_id,owner_id,folder_id) DO UPDATE SET label_id=excluded.label_id,parent_folder_id=excluded.parent_folder_id,name=excluded.name,kind=excluded.kind,
         distinguished=excluded.distinguished,access=excluded.access,can_create=excluded.can_create,can_modify=excluded.can_modify,can_delete=excluded.can_delete,
-        subscribed=excluded.subscribed,sync_state=excluded.sync_state,error=excluded.error
+        subscribed=excluded.subscribed,sync_state=excluded.sync_state,error=excluded.error,can_create_folders=excluded.can_create_folders
     `).run(accountId, ownerId, folder.folderId, folder.labelId ?? null, folder.parentFolderId ?? null, folder.name, folder.kind, folder.distinguished ?? null, folder.access,
-      folder.canCreate ? 1 : 0, folder.canModify ? 1 : 0, folder.canDelete ? 1 : 0, folder.subscribed === undefined ? null : folder.subscribed ? 1 : 0, folder.syncState ?? null, folder.error ?? null)
+      folder.canCreate ? 1 : 0, folder.canModify ? 1 : 0, folder.canDelete ? 1 : 0, folder.subscribed === undefined ? null : folder.subscribed ? 1 : 0, folder.syncState ?? null, folder.error ?? null,
+      folder.canCreateFolders === undefined ? null : folder.canCreateFolders ? 1 : 0)
   }
 
   setFolderCheckpoint(accountId: string, ownerId: string, folderId: string, syncState: string | undefined) {
@@ -217,7 +222,7 @@ export class MailboxOwnerStore {
   }
 
   setFolderAccess(accountId: string, ownerId: string, folderId: string, access: MailboxAccess, error?: string) {
-    this.db.prepare(`UPDATE mail_mailbox_owner_folders SET access=?,error=?${access !== 'write' ? ',can_create=0,can_modify=0,can_delete=0' : ''} WHERE account_id=? AND owner_id=? AND folder_id=?`)
+    this.db.prepare(`UPDATE mail_mailbox_owner_folders SET access=?,error=?${access !== 'write' ? ',can_create=0,can_modify=0,can_delete=0,can_create_folders=CASE WHEN can_create_folders IS NULL THEN NULL ELSE 0 END' : ''} WHERE account_id=? AND owner_id=? AND folder_id=?`)
       .run(access, error ?? null, accountId, ownerId, folderId)
   }
 

@@ -31,12 +31,18 @@ describe('preload shared mailbox bridge', () => {
     await api.delegates.setMeetingDelivery('a', 'DelegatesOnly')
     await api.held.list('a')
     await api.held.resolve('op', 'retry')
+    const folder = { accountId: 'a', ownerId: 'o', folderId: 'F2', name: 'Clients' }
+    await api.folders.create({ accountId: 'a', ownerId: 'o', name: 'Projects' })
+    await api.folders.rename(folder)
+    await api.folders.delete({ accountId: 'a', ownerId: 'o', folderId: 'F2' })
     expect(mocks.ipcRenderer.invoke.mock.calls.filter(([channel]) => String(channel).startsWith('mailbox-owners:'))).toEqual([
       ['mailbox-owners:list', 'a'], ['mailbox-owners:discover', 'a'], ['mailbox-owners:attach', attach],
       ['mailbox-owners:update', { accountId: 'a', ownerId: 'o', sendMode: 'send-as' }], ['mailbox-owners:remove', 'a', 'o'], ['mailbox-owners:sync', 'a', 'o'],
       ['mailbox-owners:public-folders', 'a', 'F1'], ['mailbox-owners:subscribe', 'a', 'F1', true], ['mailbox-owners:delegates', 'a'],
       ['mailbox-owners:save-delegate', delegate], ['mailbox-owners:remove-delegate', 'a', 'bob@contoso.test'], ['mailbox-owners:meeting-delivery', 'a', 'DelegatesOnly'],
-      ['mailbox-owners:held', 'a'], ['mailbox-owners:resolve-held', 'op', 'retry']
+      ['mailbox-owners:held', 'a'], ['mailbox-owners:resolve-held', 'op', 'retry'],
+      ['mailbox-owners:folder-create', { accountId: 'a', ownerId: 'o', name: 'Projects' }], ['mailbox-owners:folder-rename', folder],
+      ['mailbox-owners:folder-delete', { accountId: 'a', ownerId: 'o', folderId: 'F2' }]
     ])
   })
 })

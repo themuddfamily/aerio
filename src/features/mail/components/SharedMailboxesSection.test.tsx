@@ -38,14 +38,22 @@ const api = {
     remove: vi.fn(async () => delegation),
     setMeetingDelivery: vi.fn(async () => ({ ...delegation, deliverMeetingRequests: 'DelegatesOnly' as const }))
   },
+  folders: {
+    create: vi.fn(async () => owner()),
+    rename: vi.fn(async () => owner()),
+    delete: vi.fn(async () => owner())
+  },
   held: {
     list: vi.fn(async () => [{ id: 'op-1', accountId: 'ex-1', ownerId: 'mbx-2', ownerName: 'Team', kind: 'move', threadCount: 2, error: 'Your access to Team was removed.', createdAt: '2026-10-17T10:00:00Z' }]),
     resolve: vi.fn(async () => [])
   }
 }
 
+const defaultOwners = api.list.getMockImplementation()!
+
 beforeEach(() => {
   vi.clearAllMocks()
+  api.list.mockImplementation(defaultOwners)
   Object.defineProperty(window, 'aerio', { configurable: true, value: { mailboxOwners: api, mail: { onEvent: () => () => undefined } } })
 })
 
@@ -109,6 +117,71 @@ describe('SharedMailboxesSection', () => {
     expect(await within(region).findAllByText('bob@contoso.test')).not.toHaveLength(0)
     await user.selectOptions(within(region).getByLabelText('Deliver meeting requests to'), 'DelegatesOnly')
     expect(api.delegates.setMeetingDelivery).toHaveBeenCalledWith('ex-1', 'DelegatesOnly')
+  })
+
+  it('creates, renames, and deletes folders of another mailbox where its rights allow it', async () => {
+    const user = userEvent.setup()
+    const toast = vi.fn()
+    const mail = { kind: 'mail' as const, access: 'write' as const, canCreate: true, canModify: true, canDelete: true }
+    api.list.mockResolvedValue([owner({
+      id: 'mbx-3', address: 'team@contoso.test', displayName: 'Team', kind: 'shared', access: 'write',
+      folders: [
+        { ...mail, folderId: 'F1', labelId: 'owner:mbx-3:F1', name: 'Inbox', distinguished: 'inbox', canCreateFolders: false },
+        { ...mail, folderId: 'F2', labelId: 'owner:mbx-3:F2', name: 'Projects', canCreateFolders: true },
+        { ...mail, folderId: 'F3', labelId: 'owner:mbx-3:F3', name: 'Reference', access: 'read', canCreate: false, canModify: false, canDelete: false, canCreateFolders: false },
+        { folderId: 'C1', name: 'Calendar', kind: 'calendar', access: 'write', canCreate: true, canModify: true, canDelete: true }
+      ]
+    })])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<SharedMailboxesSection account={account} onToast={toast} />)
+    await user.click(await screen.findByRole('button', { name: /Permissions/ }))
+    const table = screen.getByRole('table', { name: 'Permissions in Team' })
+
+    // Default folders cannot be renamed or deleted; a read-only folder offers nothing; calendars have no folder tools.
+    expect(within(table).getByRole('button', { name: 'Rename Inbox' })).toBeDisabled()
+    expect(within(table).getByRole('button', { name: 'Delete Inbox' })).toBeDisabled()
+    expect(within(table).getByRole('button', { name: 'New subfolder in Inbox' })).toBeDisabled()
+    for (const name of ['New subfolder in Reference', 'Rename Reference', 'Delete Reference']) expect(within(table).getByRole('button', { name })).toBeDisabled()
+    expect(within(table).queryByRole('button', { name: 'Rename Calendar' })).not.toBeInTheDocument()
+
+    await user.click(within(table).getByRole('button', { name: 'New subfolder in Projects' }))
+    await user.type(screen.getByLabelText('New folder in Projects'), '2026')
+    await user.click(screen.getByRole('button', { name: 'Create folder' }))
+    expect(api.folders.create).toHaveBeenCalledWith({ accountId: 'ex-1', ownerId: 'mbx-3', parentFolderId: 'F2', name: '2026' })
+
+    await user.click(await screen.findByRole('button', { name: /^New folder$/ }))
+    await user.type(screen.getByLabelText('New folder in Team'), 'Clients')
+    await user.click(screen.getByRole('button', { name: 'Create folder' }))
+    expect(api.folders.create).toHaveBeenLastCalledWith({ accountId: 'ex-1', ownerId: 'mbx-3', name: 'Clients' })
+
+    await user.click(within(table).getByRole('button', { name: 'Rename Projects' }))
+    const rename = screen.getByLabelText('New name')
+    await user.clear(rename)
+    await user.type(rename, 'Work')
+    await user.click(screen.getByRole('button', { name: 'Rename' }))
+    expect(api.folders.rename).toHaveBeenCalledWith({ accountId: 'ex-1', ownerId: 'mbx-3', folderId: 'F2', name: 'Work' })
+
+    // The server's refusal is shown as it is.
+    api.folders.delete.mockRejectedValueOnce(new Error("Error invoking remote method 'mailbox-owners:folder-delete': Error: Exchange refused the change: you do not have permission to delete the folder “Projects” in Team."))
+    await user.click(within(table).getByRole('button', { name: 'Delete Projects' }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Delete “Projects” from Team\?/))
+    expect(api.folders.delete).toHaveBeenCalledWith({ accountId: 'ex-1', ownerId: 'mbx-3', folderId: 'F2', confirmNonEmpty: true })
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Exchange refused the change: you do not have permission to delete the folder “Projects” in Team.'))
+    confirm.mockReturnValue(false)
+    await user.click(within(table).getByRole('button', { name: 'Delete Projects' }))
+    expect(api.folders.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no folder changes for a read-only mailbox or one whose access was removed', async () => {
+    const user = userEvent.setup()
+    render(<SharedMailboxesSection account={account} onToast={vi.fn()} />)
+    const rows = within(await screen.findByRole('list', { name: 'Attached mailboxes' })).getAllByRole('listitem')
+    await user.click(within(rows[0]).getByRole('button', { name: /Permissions/ }))
+    expect(within(rows[0]).getByRole('button', { name: /^New folder$/ })).toBeDisabled()
+    expect(within(rows[0]).getByRole('button', { name: 'New subfolder in Inbox' })).toBeDisabled()
+    await user.click(within(rows[1]).getByRole('button', { name: /Permissions/ }))
+    expect(within(rows[1]).getByRole('button', { name: /^New folder$/ })).toBeDisabled()
+    expect(api.folders.create).not.toHaveBeenCalled()
   })
 
   it('shows Microsoft 365 limits instead of Exchange-only tools', async () => {

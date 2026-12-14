@@ -10,7 +10,7 @@ const json = <T>(value: unknown, fallback: T): T => {
 }
 
 export type Pop3UidlState = 'stored' | 'delete-pending' | 'deleted' | 'skipped'
-export type Pop3RemovalReason = 'downloaded' | 'age' | 'deleted-in-aerio'
+export type Pop3RemovalReason = 'downloaded' | 'age' | 'deleted-in-aerio' | 'archived'
 
 export interface Pop3StoredSettings {
   /** Connection settings without the password, kept so they survive a profile restore. */
@@ -193,6 +193,26 @@ export class Pop3Store {
       this.db.prepare(`UPDATE pop3_uidls SET state='stored',removal_reason=NULL WHERE account_id=? AND state='delete-pending' AND on_server=1`).run(accountId)
       for (const candidate of candidates) pending.run(candidate.reason, accountId, candidate.uidl)
     })
+  }
+
+  /**
+   * Checkpoint rows of the given stored messages that may still have a server
+   * copy. A message with no such row was never downloaded from the server (a
+   * sent copy) or was already removed from it.
+   */
+  serverCopies(accountId: string, messageIds: string[]) {
+    const find = this.db.prepare(`SELECT * FROM pop3_uidls WHERE account_id=? AND message_account_id=? AND message_id=? AND state IN ('stored','delete-pending')`)
+    return messageIds.flatMap((messageId) => (find.all(accountId, accountId, messageId) as Row[]).map((row) => this.fromRow(row)))
+  }
+
+  /**
+   * Durably records the removal of archived messages before any DELE is sent.
+   * Unlike `markRemovalPending`, removals pending for the retention policy
+   * are left as they are.
+   */
+  markArchiveRemovalPending(accountId: string, uidls: string[]) {
+    const pending = this.db.prepare(`UPDATE pop3_uidls SET state='delete-pending',removal_reason='archived' WHERE account_id=? AND uidl=? AND state IN ('stored','delete-pending')`)
+    this.transaction(() => { for (const uidl of uidls) pending.run(accountId, uidl) })
   }
 
   /** The server confirmed the session's UPDATE state, so these messages are gone. */

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "timeoutMs": 600000,
+  "accounts": [
+    {
+      "alias": "exchange-2016-a",
+      "accountClass": "exchange-2016",
+      "credentialEnv": "AERIO_LIVE_EXCHANGE_2016_A"
+    },
+    {
+      "alias": "exchange-2019-a",
+      "accountClass": "exchange-2019",
+      "credentialEnv": "AERIO_LIVE_EXCHANGE_2019_A",
+      "expectAuth": "ntlm",
+      "expectSource": "autodiscover-host",
+      "syncFolder": "inbox"
+    },
+    {
+      "alias": "exchange-se-a",
+      "accountClass": "exchange-se",
+      "credentialEnv": "AERIO_LIVE_EXCHANGE_SE_A"
+    },
+    {
+      "alias": "exchange-se-srv",
+      "accountClass": "exchange-se",
+      "credentialEnv": "AERIO_LIVE_EXCHANGE_SE_SRV",
+      "scenarios": ["EWS-DISC-01"],
+      "expectDiscovery": "confirm-redirect"
+    }
+  ]
+}

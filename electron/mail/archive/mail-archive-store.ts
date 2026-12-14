@@ -38,6 +38,8 @@ const ACTIVE_JOB_STATES = `('running','paused')`
 const HISTORY_LIMIT = 10
 /** Ignore messages already in Trash or Spam; archiving them would preserve mail the user discarded. */
 const IGNORED_LABELS = new Set(['TRASH', 'SPAM'])
+/** Mail of a shared mailbox or public folder belongs to someone else; archiving never copies or removes it. */
+const inOtherMailbox = (labelIds: string[]) => labelIds.some((label) => label.startsWith('owner:'))
 
 export interface ArchiveCandidate {
   messageId: string
@@ -266,6 +268,7 @@ export class MailArchiveStore {
       const labelIds = json<string[]>(row.label_ids_json, [])
       const remoteFolderId = row.remote_folder_id ? String(row.remote_folder_id) : undefined
       if (labelIds.some((label) => IGNORED_LABELS.has(label))) continue
+      if (inOtherMailbox(labelIds)) continue
       if (policy.scope === 'folders' && !policy.folderIds.some((folderId) => inFolder(labelIds, remoteFolderId, folderId))) continue
       if (policy.exclude.folderIds.some((folderId) => inFolder(labelIds, remoteFolderId, folderId))) { excluded.folders += 1; continue }
       if (policy.exclude.drafts && labelIds.includes('DRAFT')) { excluded.drafts += 1; continue }
@@ -308,6 +311,7 @@ export class MailArchiveStore {
     const remoteFolderId = row.remote_folder_id ? String(row.remote_folder_id) : undefined
     if (Date.parse(String(row.internal_date)) >= Date.parse(cutoff)) return 'The message is newer than the cutoff'
     if (labelIds.some((label) => IGNORED_LABELS.has(label))) return 'The message was moved to Trash or Spam'
+    if (inOtherMailbox(labelIds)) return 'The message belongs to a shared mailbox or public folder'
     if (policy.exclude.folderIds.some((folderId) => inFolder(labelIds, remoteFolderId, folderId))) return 'The message is now in an excluded folder'
     if (policy.exclude.starred && labelIds.includes('STARRED')) return 'The message was starred or flagged'
     if (policy.exclude.unread && labelIds.includes('UNREAD')) return 'The message was marked unread'
@@ -482,7 +486,8 @@ export class MailArchiveStore {
 
   /** Message-level removal details for an operation row, or undefined for ordinary thread operations. */
   removalFor(row: Row) {
-    if (!row.message_ids_json) return undefined
+    // Only removals: undoing a message-level trash queues an `untrash`, which must not trash again.
+    if (!row.message_ids_json || String(row.kind) !== 'trash') return undefined
     const accountId = String(row.account_id)
     const ids = json<string[]>(row.message_ids_json, [])
     const messages = ids.flatMap((id) => {

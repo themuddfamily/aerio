@@ -176,3 +176,137 @@ describe('Microsoft Graph shared mailboxes', () => {
     expect(fake.requests.some((request) => request.method === 'DELETE' && request.path === '/me/messages/staged-1')).toBe(true)
   })
 })
+
+describe('Microsoft Graph shared mailbox folders and calendars', () => {
+  const denied = { status: 403, body: { error: { code: 'ErrorAccessDenied', message: 'Access is denied.' } } }
+  const base = `/users/${SHARED}`
+  /** Keeps the mail folder listing in step with folder changes made through the fake. */
+  function folderRoutes(fake: ReturnType<typeof graphFake>) {
+    const extra = new Map<string, { id: string; displayName: string; parentMailFolderId?: string; childFolderCount: number }>()
+    const list = () => fake.routes.set(`GET ${base}/mailFolders`, { body: { value: [{ id: 'inbox-id', displayName: 'Inbox', childFolderCount: 0 }, { id: 'deleted-id', displayName: 'Deleted Items', childFolderCount: 0 }, ...extra.values()] } })
+    fake.routes.set(`POST ${base}/mailFolders/inbox-id/childFolders`, (body) => {
+      const folder = { id: 'leads-id', displayName: (body as { displayName: string }).displayName, parentMailFolderId: 'inbox-id', childFolderCount: 0 }
+      extra.set(folder.id, folder); list()
+      return { status: 201, body: folder }
+    })
+    fake.routes.set(`POST ${base}/mailFolders`, (body) => {
+      const folder = { id: 'top-id', displayName: (body as { displayName: string }).displayName, childFolderCount: 0 }
+      extra.set(folder.id, folder); list()
+      return { status: 201, body: folder }
+    })
+    fake.routes.set(`PATCH ${base}/mailFolders/leads-id`, (body) => {
+      const folder = { ...extra.get('leads-id')!, displayName: (body as { displayName: string }).displayName }
+      extra.set(folder.id, folder); list()
+      return { body: folder }
+    })
+    fake.routes.set(`DELETE ${base}/mailFolders/leads-id`, () => { extra.delete('leads-id'); list(); return {} })
+    fake.routes.set(`GET ${base}/mailFolders/leads-id/messages/delta`, { body: { value: [], '@odata.deltaLink': 'https://graph.microsoft.com/v1.0/delta-leads' } })
+    fake.routes.set(`GET ${base}/mailFolders/top-id/messages/delta`, { body: { value: [], '@odata.deltaLink': 'https://graph.microsoft.com/v1.0/delta-top' } })
+  }
+
+  it('creates, renames, and deletes folders under /users/{address}, never in the own mailbox', async () => {
+    const fake = graphFake()
+    sharedMailbox(fake)
+    folderRoutes(fake)
+    const { database, service } = setup()
+    const owner = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Sales', kind: 'shared' })
+    await service.sync(ACCOUNT, owner.id)
+    const label = (name: string) => database.listLabels([ACCOUNT]).find((item) => item.owner?.id === owner.id && item.name === name)
+
+    const created = await service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, parentFolderId: 'inbox-id', name: 'Leads' })
+    expect(created.folders.find((folder) => folder.folderId === 'leads-id')).toMatchObject({ name: 'Leads', parentFolderId: 'inbox-id', access: 'write' })
+    expect(label('Leads')).toMatchObject({ id: `owner:${owner.id}:leads-id`, parentId: `owner:${owner.id}:inbox-id` })
+    await service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, name: 'Archive 2026' })
+    expect(label('Archive 2026')).toMatchObject({ id: `owner:${owner.id}:top-id`, parentId: `owner:${owner.id}` })
+
+    await service.renameFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'leads-id', name: 'Prospects' })
+    expect(fake.requests.find((request) => request.method === 'PATCH' && request.path === `${base}/mailFolders/leads-id`)?.body).toEqual({ displayName: 'Prospects' })
+    expect(label('Prospects')?.id).toBe(`owner:${owner.id}:leads-id`)
+    expect(label('Leads')).toBeUndefined()
+
+    await service.deleteFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'leads-id' })
+    expect(fake.requests.some((request) => request.method === 'DELETE' && request.path === `${base}/mailFolders/leads-id`)).toBe(true)
+    expect(label('Prospects')).toBeUndefined()
+
+    // Default folders stay, and a folder id that is not this mailbox's is refused without a request.
+    const before = fake.requests.length
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'inbox-id', name: 'In' })).rejects.toThrow(/default folder/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'own-folder-id' })).rejects.toThrow(/not part of Sales/)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: 'mbx-000000000000', name: 'X' })).rejects.toThrow(/no longer attached/)
+    expect(fake.requests.length).toBe(before)
+    expect(fake.requests.some((request) => request.path.startsWith('/me/'))).toBe(false)
+  })
+
+  it('turns a refused folder change into a read-only folder, and a refused mailbox into access removed', async () => {
+    const fake = graphFake()
+    sharedMailbox(fake)
+    folderRoutes(fake)
+    const { service } = setup()
+    const owner = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Sales', kind: 'shared' })
+    await service.sync(ACCOUNT, owner.id)
+    await service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, parentFolderId: 'inbox-id', name: 'Leads' })
+
+    // Graph reports no rights, so the first refusal makes the parent read-only; the mailbox itself is still readable.
+    fake.routes.set(`POST ${base}/mailFolders/deleted-id/childFolders`, denied)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, parentFolderId: 'deleted-id', name: 'Nope' })).rejects.toThrow(/Microsoft 365 refused the change: you do not have permission to create folders in “Deleted Items” in Sales/)
+    expect(service.list(ACCOUNT)[0]).toMatchObject({ status: 'active' })
+    expect(service.list(ACCOUNT)[0].folders.find((folder) => folder.folderId === 'deleted-id')).toMatchObject({ access: 'read', canModify: false })
+    const before = fake.requests.length
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, parentFolderId: 'deleted-id', name: 'Nope' })).rejects.toThrow(/read-only access to “Deleted Items” in Sales/)
+    expect(fake.requests.length).toBe(before)
+    // The other folder of the same mailbox still works (partial failure).
+    await service.renameFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'leads-id', name: 'Prospects' })
+
+    // The whole mailbox is refused: access removed, and nothing more is sent.
+    fake.routes.set(`DELETE ${base}/mailFolders/leads-id`, denied)
+    fake.routes.set(`GET ${base}/mailFolders`, denied)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: owner.id, folderId: 'leads-id' })).rejects.toThrow(/access to Sales was removed/i)
+    expect(service.list(ACCOUNT)[0].status).toBe('access-removed')
+    const afterRevoke = fake.requests.length
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: owner.id, name: 'Late' })).rejects.toThrow(/Access to Sales was removed/)
+    expect(fake.requests.length).toBe(afterRevoke)
+  })
+
+  it('lists shared calendars for Calendar with their rights, keeps them when access is removed, and records a refused change', async () => {
+    const fake = graphFake()
+    sharedMailbox(fake)
+    fake.routes.set(`GET ${base}/calendars`, { body: { value: [{ id: 'cal-1', name: 'Calendar', canEdit: true, isDefaultCalendar: true }, { id: 'cal-2', name: 'Roster', canEdit: false }] } })
+    const { service } = setup()
+    const owner = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Sales', kind: 'shared' })
+    await service.sync(ACCOUNT, owner.id)
+    expect(service.graphCalendars(ACCOUNT)).toEqual([
+      { ownerId: owner.id, address: SHARED, ownerName: 'Sales', calendarId: 'cal-1', name: 'Sales – Calendar', readOnly: false, revoked: false },
+      { ownerId: owner.id, address: SHARED, ownerName: 'Sales', calendarId: 'cal-2', name: 'Sales – Roster', readOnly: true, revoked: false }
+    ])
+    // Exchange-style folder references are not produced for Graph accounts.
+    expect(service.productivityFolders(ACCOUNT)).toEqual([])
+
+    // Graph refused a change to the writable calendar: it is read-only from now on, also after a sync that still reports canEdit.
+    await service.calendarDenied(ACCOUNT, owner.id, 'cal-1', 'Access is denied.')
+    expect(service.graphCalendars(ACCOUNT).map((calendar) => calendar.readOnly)).toEqual([true, true])
+    await service.sync(ACCOUNT, owner.id)
+    expect(service.graphCalendars(ACCOUNT).map((calendar) => calendar.readOnly)).toEqual([true, true])
+    expect(service.list(ACCOUNT)[0].folders.find((folder) => folder.folderId === 'cal-1')?.error).toMatch(/read-only access to this calendar in Sales/)
+
+    // Access removed: the calendars stay listed as revoked so the cached copy is kept read-only.
+    fake.routes.set(`GET ${base}/mailFolders`, denied)
+    await service.sync(ACCOUNT, owner.id)
+    expect(service.list(ACCOUNT)[0].status).toBe('access-removed')
+    expect(service.graphCalendars(ACCOUNT).map((calendar) => calendar.revoked)).toEqual([true, true])
+    service.remove(ACCOUNT, owner.id)
+    expect(service.graphCalendars(ACCOUNT)).toEqual([])
+  })
+
+  it('marks the mailbox access removed when a refused calendar change finds the mailbox gone', async () => {
+    const fake = graphFake()
+    sharedMailbox(fake)
+    fake.routes.set(`GET ${base}/calendars`, { body: { value: [{ id: 'cal-1', name: 'Calendar', canEdit: true, isDefaultCalendar: true }] } })
+    const { service } = setup()
+    const owner = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Sales', kind: 'shared' })
+    await service.sync(ACCOUNT, owner.id)
+    fake.routes.set(`GET ${base}/mailFolders`, denied)
+    await service.calendarDenied(ACCOUNT, owner.id, 'cal-1', 'Access is denied.')
+    expect(service.list(ACCOUNT)[0].status).toBe('access-removed')
+    expect(service.graphCalendars(ACCOUNT)).toEqual([expect.objectContaining({ calendarId: 'cal-1', revoked: true })])
+  })
+})

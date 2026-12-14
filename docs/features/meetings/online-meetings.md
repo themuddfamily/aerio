@@ -125,9 +125,9 @@ An account administrator can block user-managed apps or integrations. When a pro
 *Add Zoom* or *Add Webex* sets a pending request with a new request id. On save, Aerio checks the capability and refuses all-day and repeating events, because it creates only scheduled, single-occurrence meetings. It then creates the meeting before writing the calendar event:
 
 - **Zoom:** `POST https://api.zoom.us/v2/users/me/meetings` with `type: 2`, `topic`, `start_time` (UTC), `duration` (minutes), `timezone`, and `agenda`.
-- **Webex:** `POST https://webexapis.com/v1/meetings` with `title`, `agenda`, `start`, `end`, and `timezone`.
+- **Webex:** `POST https://webexapis.com/v1/meetings` with `title`, `agenda`, `integrationTags`, `start`, `end`, and `timezone`.
 
-The agenda is `Scheduled from Aerio (reference aerio-<request id>)`. Aerio writes the event with the conference marked `ready`, so the Google and Microsoft connectors never request a Meet or Teams meeting for it. The join URL goes into the location when the location is empty. This block goes at the end of the notes, and later writes replace it rather than add another:
+The agenda is `Scheduled from Aerio (reference aerio-<request id>)`. A Webex meeting also carries `aerio-<request id>` as its one integration tag, an external key the Meetings API keeps for the integration that created the meeting. A host can rewrite the agenda in the Webex scheduler; the tag is set only through the API. Aerio writes the event with the conference marked `ready`, so the Google and Microsoft connectors never request a Meet or Teams meeting for it. The join URL goes into the location when the location is empty. This block goes at the end of the notes, and later writes replace it rather than add another:
 
 ```
 ────────────────────
@@ -159,9 +159,13 @@ Aerio records the attempt (state `creating`) before calling the provider. What h
 The next save reuses the same request id. The editor keeps it, and for an existing event the cached copy stores it before the write. Before creating anything, that save searches the host's meetings for the agenda marker:
 
 - **Zoom:** `GET /v2/users/me/meetings?type=scheduled`, up to ten pages of 300. A match is then read with `GET /v2/meetings/{id}` for the passcode and dial-in numbers.
-- **Webex:** `GET /v1/meetings` from a day before the start to a day after the end.
+- **Webex:** `GET /v1/meetings` from a day before the start to a day after the end, first with `integrationTag=aerio-<request id>` and then, if that returns no match, without it. Aerio checks every returned meeting for the tag or the agenda marker itself, so a filter Webex ignored cannot match another meeting. If Webex refuses the tag filter (400), only the plain listing is used.
+
+The search uses the title and time the unconfirmed attempt sent. If the time was changed before the retry, the new time is searched as well, and a recovered meeting is then moved to it. Without this, a Webex meeting created at the original time would fall outside the search window of the retry.
 
 A match is reused. If the search fails, nothing is created. A new meeting is created only when the search finds nothing.
+
+Zoom has no equivalent tightening. Its create request takes no client-supplied key that would make a repeated request return the first meeting, and its meeting list cannot be filtered by one, so the agenda marker in the listing is the only way to recognize an earlier attempt.
 
 If the meeting was created but the calendar write failed, the record is already `created`. The retry reuses the meeting and updates it if the title or time changed.
 
@@ -170,7 +174,7 @@ If the meeting was created but the calendar write failed, the record is already 
 If the title, start, end, or time zone of an event with an Aerio meeting changes, Aerio updates the meeting before writing the calendar event:
 
 - **Zoom:** `PATCH /v2/meetings/{id}` with topic, start_time, duration, and timezone.
-- **Webex:** `PUT /v1/meetings/{id}` with title, agenda, start, end, timezone, and the meeting password, which PUT requires.
+- **Webex:** `PUT /v1/meetings/{id}` with title, agenda, integration tag, start, end, timezone, and the meeting password, which PUT requires.
 
 If the provider refuses, the event is not saved and the error gives the reason. Edits that change only the notes do not call the provider. The details block is rewritten on every save. An event with a meeting cannot become an all-day event until the meeting is removed.
 
@@ -200,13 +204,13 @@ Unit tests mock `fetch`:
   - Every Zoom and Webex request and response mapping, including renewal after a 401 and how failures are classified as uncertain or definite.
 - `electron/productivity/meetings/meeting-coordinator.test.ts`:
   - The connector lifecycle with a mocked connector: create, link, re-attach after sync, edit, remove, and delete with and without cancelling.
-  - Duplicate prevention after uncertain outcomes, including across a restart and after a failed search, and reuse after a failed calendar write.
+  - Duplicate prevention after uncertain outcomes, including across a restart, after a failed search, and after the event time changed before the retry, and reuse after a failed calendar write.
   - Revoked credentials, refusals for all-day and repeating events, and Google Meet and Teams requests passing through unchanged.
   - The Google and Microsoft connector request bodies written for an event with a Zoom meeting.
 - `electron/productivity/meetings/meeting-host-ipc.test.ts`, `electron/preload/preload-meeting-hosts.test.ts`, `electron/main.test.ts`, and `electron/profile-backup/profile-backup-layout.test.ts`: IPC validation and refusal while locked, the preload bridge, coordination of event writes in the main process, and backup inclusion of the meeting links with the vault excluded.
 - `src/features/calendar/components/EventConferenceField.test.tsx`, `src/features/meetings/components/MeetingHostsSection.test.tsx`, and `src/features/calendar/components/CalendarConference.test.tsx`: the editor and Settings flows.
 
-None of this has been checked against live Google, Microsoft, Zoom, or Webex services. The [live-provider matrix](../../testing/live-provider-test-matrix.md#online-meeting-coverage) lists the Zoom and Webex scenarios (`MEET-01` to `MEET-05`), with no evidence recorded yet. Not verified:
+None of this has been checked against live Google, Microsoft, Zoom, or Webex services. The [live-provider matrix](../../testing/live-provider-test-matrix.md#online-meeting-coverage) lists the Zoom and Webex scenarios (`MEET-01` to `MEET-05`), with no evidence recorded yet. [Zoom and Webex live checks](../../testing/meeting-host-live-checks.md) describes the opt-in runner and the manual procedure for them; `scripts/live/meeting-host-live-core.test.ts` tests that runner against an in-memory stand-in only. Not verified:
 
 - Whether Graph `calendarView/delta` always returns `onlineMeeting`.
 - Whether `transactionId` deduplicates retried POSTs.
@@ -214,8 +218,9 @@ None of this has been checked against live Google, Microsoft, Zoom, or Webex ser
 - How Workspace policies report Meet availability.
 - What personal Microsoft accounts report, given the move from Skype to Teams.
 - Whether Zoom accepts `http://localhost` redirect URLs for a published (not development) app, and whether Zoom's token response lists granular scopes the way Aerio expects.
-- Whether Zoom's meeting list includes `agenda` for every meeting, and whether it lists a just-created meeting immediately. A search that misses an earlier attempt can still create a second meeting.
-- Whether Webex `GET /v1/meetings` with `from`/`to` returns the series created by `POST /v1/meetings`, and how Webex sites without a Meetings license respond.
+- Whether Zoom's meeting list includes `agenda` for every meeting, and whether it lists a just-created meeting immediately. A search that misses an earlier attempt can still create a second meeting. The runner measures this (`MEET-02` listing delay, `MEET-03` create-request count).
+- Whether Webex `GET /v1/meetings` with `from`/`to` returns the series created by `POST /v1/meetings`, whether it lists a just-created meeting immediately, whether it accepts and applies the `integrationTag` filter, whether `POST` and `PUT` accept `integrationTags` from a user's integration token, and how Webex sites without a Meetings license respond. As with Zoom, a search that misses can still create a second meeting.
+- A Webex window holding more than 100 meetings: the plain listing reads only the first 100, so an untagged meeting (created before tags were sent) beyond them would be missed.
 - How Zoom and Webex handle scheduling in the past, plan meeting-length limits, and `PUT` on a meeting that has started.
 
 A Google `pending` conference gets its join link on the next sync. Aerio does not poll for it. Local and subscribed calendars do not support online meetings. Aerio reads a Microsoft event body only as `bodyPreview`, so the notes it shows for a Microsoft event with a Zoom or Webex meeting may end partway through the details block. The full block is written again on the next save.

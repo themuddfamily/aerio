@@ -57,6 +57,35 @@ If Exchange or Graph refuses a change Aerio expected to work, for example becaus
 
 ## When access is removed
 
+## Creating, renaming, and deleting folders
+
+**Permissions** next to a mailbox also manages its mail folders, and the same table appears under **Browse public folders** for the public folders shown in Aerio:
+
+- **New folder** creates a folder at the top level of the mailbox (or a top-level public folder). The folder icon in a row creates a subfolder of that folder.
+- The pencil renames a folder, and the bin deletes it after you confirm.
+
+Every request names the owning mailbox and the folder's server id, never just a folder name. A folder id that does not belong to that mailbox is refused, so "Projects" in one mailbox can never be confused with "Projects" in another or in your own.
+
+What you may do follows the rights the server reports. A button you cannot use is disabled and says why, and the mail worker enforces the same rules:
+
+| Action | Exchange Server | Microsoft 365 |
+| --- | --- | --- |
+| Create a subfolder | `CreateHierarchy` in the parent's `EffectiveRights` (Owner, Publishing Editor, Publishing Author, or Full Access). Editor can change messages but cannot create subfolders. | The parent is not read-only |
+| Create a top-level folder | The mailbox is **Can edit**; Exchange decides on the mailbox root | The mailbox is **Can edit** |
+| Rename | `Modify` on the folder | The folder is not read-only |
+| Delete | `Delete` on the folder | The folder is not read-only |
+
+Default folders (Inbox, Sent Items, Deleted Items, and so on) cannot be renamed or deleted. A folder with subfolders must be emptied of them first, and a folder that a queued mail change still uses cannot be deleted until that change is sent. A mailbox with read-only access, or one whose access was removed, refuses every folder change before anything is sent.
+
+- **Exchange Server** uses `CreateFolder`, `UpdateFolder`, and `DeleteFolder`. A deleted mailbox folder moves, with its messages, to **that mailbox's** Deleted Items (`MoveToDeletedItems`) and appears there. Public folders have no Deleted Items, so a public folder is deleted with `SoftDelete` and can be recovered only on the server. Public folder requests carry the routing headers described below. A new public folder is shown in Aerio at once; deleting the last shown public folder removes **Public Folders** from the sidebar.
+- **Microsoft 365** uses `POST`, `PATCH`, and `DELETE` on `/users/{mailbox}/mailFolders`. Graph moves a deleted folder to that mailbox's Deleted Items.
+
+If the server refuses a folder change Aerio expected to work, Aerio checks the mailbox again, as for a refused message change. If the mailbox is no longer readable, it becomes **Access removed**. Otherwise the change fails with the server's reason. On Exchange Server that one right is withdrawn for the folder until the next synchronization reads the rights again. On Microsoft 365, which reports no rights, the folder becomes **Read-only**.
+
+Folder changes need a connection; they are not queued while offline. After a change Aerio reads the mailbox's folder list again, so the sidebar matches the server.
+
+## When access is removed
+
 When the server answers `ErrorAccessDenied`, `ErrorNonExistentMailbox`, or (Graph) 403 or 404 for the whole mailbox, Aerio:
 
 - marks the mailbox **Access removed** in settings and the sidebar, with the reason (no permission, or the mailbox no longer exists).
@@ -90,7 +119,17 @@ Exchange 2013 and later keep public folders in public folder mailboxes. Every pu
 
 ## Delegated calendars and contacts
 
-On Exchange Server, the Calendar and Contacts folders of every attached mailbox you can read appear in Calendar and Contacts as "*Mailbox* – Calendar" and "*Mailbox* – Contacts". They use the existing Exchange Calendar/Contacts connector, with the same ChangeKey checks, offline queue, and conflict review. They can be edited only when the folder is writable for you (Editor or Author). Otherwise they are read-only. Microsoft 365 shared calendars are shown with their access in **Permissions**, but are not added to Calendar yet.
+On Exchange Server, the Calendar and Contacts folders of every attached mailbox you can read appear in Calendar and Contacts as "*Mailbox* – Calendar" and "*Mailbox* – Contacts". They use the existing Exchange Calendar/Contacts connector, with the same ChangeKey checks, offline queue, and conflict review. They can be edited only when the folder is writable for you (Editor or Author). Otherwise they are read-only.
+
+On Microsoft 365, every calendar of an attached shared mailbox appears in Calendar as "*Mailbox* – *Calendar name*". Aerio synchronizes them after your own calendars, through `/users/{mailbox}/calendars/{id}/calendarView/delta`, each with its own checkpoint. Calendars and events are keyed by the owning mailbox, so two mailboxes never collide with each other or with your own calendars.
+
+- **Read-only or writable.** A calendar is writable when Graph reports `canEdit` and the account has the Calendar write permission. Otherwise the calendar and its events are read-only, and a change is refused before anything is sent. When the permission changes, Aerio reads the calendar again so every cached event follows it.
+- **Changes check the revision.** Before changing or deleting an event in a shared calendar, Aerio reads the event's current `changeKey`. If it differs from the cached one, someone else changed the event, and Aerio refuses the change and asks you to synchronize instead of overwriting theirs. The write itself carries `If-Match`, so a change made in between is refused by Graph (412) and reported the same way. Changes to a whole series apply the same check to the series master.
+- **Refused changes.** If Graph answers 403, the change fails with an explanation, and Aerio checks the mailbox. If the mailbox is gone, it becomes **Access removed**. Otherwise that calendar becomes **Read-only**, and stays so until you remove and add the mailbox again.
+- **Access removed.** Like its cached mail, the mailbox's cached calendar stays visible and read-only, and is no longer synchronized, until you choose **Remove** or access returns and **Check access again** succeeds. Removing the mailbox removes its calendars from Calendar.
+- **Partial failures.** A shared calendar that Graph refuses (403 or 404) keeps its cached copy read-only for that synchronization. Any other failure of one shared calendar leaves its cached copy unchanged. Neither stops your own calendars, your contacts, or the other shared calendars.
+
+Shared Microsoft 365 calendars are synchronized with Calendar: after adding, removing, or synchronizing a mailbox, and on every Calendar synchronization of the account.
 
 ## Managing delegates of your mailbox (Exchange Server)
 
@@ -125,9 +164,12 @@ Other owners' folders are labels named `owner:<owner>:<folder id>`, and their me
 
 - Behavior against real servers has not been verified yet. See the [live-provider matrix](../../testing/live-provider-test-matrix.md#shared-mailboxes-delegation-and-public-folders-coverage).
 - Messages cannot be moved or copied between your mailbox and another mailbox or public folder.
-- Folders cannot be created, renamed, or deleted in other mailboxes or public folders from Aerio.
+- In other mailboxes and public folders, only mail folders can be created, renamed, or deleted. Folders cannot be moved to another parent, and calendar, contacts, tasks, and notes folders cannot be created, renamed, or deleted from Aerio. Folder changes are made in account settings, not from the sidebar, and need a connection.
+- Exchange reports one `Modify` and one `Delete` right per folder, for the folder and its items together. A delegate who may change items but does not own the folder (Editor) therefore sees **Rename** and **Delete** enabled; Exchange then refuses, and Aerio shows the reason and withdraws the right until the next synchronization.
+- A top-level public folder can be created from Aerio only when at least one public folder is already shown, because the folder table appears with the first shown folder.
 - Public folders are listed in full on each sync, not incrementally. Public calendars and contacts are read-only, even when the folder is writable.
 - Public folder requests use the hierarchy mailbox for routing. Content in other public folder mailboxes relies on Exchange's proxying.
-- Microsoft Graph reports no folder rights, so a read-only shared folder is discovered by the first refused change. Graph shared calendars are not added to Calendar.
+- Microsoft Graph reports no folder rights, so a read-only shared folder is discovered by the first refused change, whether that is a message change or a folder change.
+- Microsoft 365 shared calendars: Teams meetings cannot be added to their events from Aerio, because Aerio does not read the online meeting providers of another mailbox's calendar. Shared contacts folders of a Microsoft 365 shared mailbox are not added to Contacts. Changes are sent while online and are not queued for later, as for your own Microsoft 365 calendars.
 - Graph saves sent-as and on-behalf messages in your own Sent Items.
 - Exchange Online public folders and delegate management are not available through Graph.

@@ -1,6 +1,7 @@
 import type { MessageStructureObject } from 'imapflow'
 import type { GmailMessagePart } from '../providers/gmail-client'
 import type { GraphAttachmentInfo, GraphMessageFields, GraphRecipient } from '../providers/microsoft-client'
+import { t, tText, ts, type XmlElement } from '../../exchange/ews-xml'
 
 /**
  * Provider-neutral pieces of a message that was downloaded without its MIME
@@ -140,6 +141,61 @@ export function graphPartialContent(message: GraphMessageFields, attachments: Gr
     text: message.body?.contentType === 'text' ? body : '',
     html: message.body?.contentType === 'html' ? body : '',
     attachments: attachments.map((item, index) => ({ filename: item.name || `attachment-${index + 1}`, mimeType: item.contentType || 'application/octet-stream', size: Number(item.size ?? 0) }))
+  }
+}
+
+// ---- Exchange (EWS) --------------------------------------------------------
+
+/** An EWS Mailbox element as a header address; a mailbox without an SMTP address keeps its name only. */
+const ewsAddress = (mailbox?: XmlElement) => {
+  const address = tText(mailbox, 'EmailAddress')?.trim().replace(/[\r\n<>]/g, '') ?? ''
+  const name = tText(mailbox, 'Name')?.trim().replace(/[\r\n"]/g, '') ?? ''
+  if (!address.includes('@')) return name ? `"${encodeWord(name)}"` : ''
+  return name && name !== address ? `"${encodeWord(name)}" <${address}>` : address
+}
+
+/** Builds the header block from the properties of a GetItem response, so it parses like any other message. */
+export function exchangeHeaderBlock(item: XmlElement) {
+  const lines: string[] = []
+  const from = ewsAddress(t(t(item, 'From'), 'Mailbox'))
+  if (from) lines.push(`From: ${from}`)
+  const to = ts(t(item, 'ToRecipients'), 'Mailbox').map(ewsAddress).filter(Boolean)
+  if (to.length) lines.push(`To: ${to.join(', ')}`)
+  const cc = ts(t(item, 'CcRecipients'), 'Mailbox').map(ewsAddress).filter(Boolean)
+  if (cc.length) lines.push(`Cc: ${cc.join(', ')}`)
+  const subject = tText(item, 'Subject')
+  if (subject) lines.push(`Subject: ${encodeWord(subject.replace(/[\r\n]+/g, ' '))}`)
+  const date = tText(item, 'DateTimeSent') ?? tText(item, 'DateTimeReceived')
+  if (date && Number.isFinite(Date.parse(date))) lines.push(`Date: ${new Date(date).toUTCString()}`)
+  for (const [name, property] of [['Message-ID', 'InternetMessageId'], ['References', 'References'], ['In-Reply-To', 'InReplyTo']]) {
+    const value = tText(item, property)?.replace(/[\r\n]+/g, ' ').trim()
+    if (value) lines.push(`${name}: ${value}`)
+  }
+  return lines.join('\r\n') + '\r\n\r\n'
+}
+
+/**
+ * Headers, the Body property when it was requested, and attachment metadata
+ * of a GetItem response. GetItem lists attachments without their content, so
+ * attachment bytes stay on the server.
+ */
+export function exchangePartialContent(item: XmlElement): PartialMessageContent {
+  const body = t(item, 'Body')
+  const content = body?.text ?? ''
+  const html = body?.attributes.BodyType === 'HTML'
+  return {
+    headers: exchangeHeaderBlock(item),
+    text: html ? '' : content,
+    html: html ? content : '',
+    attachments: (t(item, 'Attachments')?.children ?? []).map((attachment, index) => {
+      const contentId = tText(attachment, 'ContentId')?.trim().replace(/^<|>$/g, '')
+      return {
+        filename: tText(attachment, 'Name')?.trim() || `attachment-${index + 1}`,
+        mimeType: tText(attachment, 'ContentType')?.trim() || (attachment.name === 'ItemAttachment' ? 'message/rfc822' : 'application/octet-stream'),
+        size: Number(tText(attachment, 'Size')) || 0,
+        ...(contentId ? { contentId } : {})
+      }
+    })
   }
 }
 

@@ -53,14 +53,11 @@ const windowFrom = (unit: unknown, amount: unknown): MailSyncWindow | undefined 
 const SERVER_SEARCH_RETENTION_MS = 24 * 60 * 60_000
 /**
  * Local Folders and POP3 keep all of their mail on this computer; there is
- * nothing to scope or evict. On-premises Exchange (EWS) always downloads full
- * content: its sync has no scope support yet, so it is never trimmed either.
+ * nothing to scope or evict.
  */
-export const OFFLINE_EXEMPT_PROVIDERS = new Set(['local', 'pop3', 'exchange'])
-export function offlineExemptReason(provider: string) {
-  return provider === 'exchange'
-    ? 'On-premises Exchange accounts always download full offline content; offline scope settings are not available for them yet.'
-    : 'All mail in this account is stored on this computer, so it is always available offline and fully searchable.'
+export const OFFLINE_EXEMPT_PROVIDERS = new Set(['local', 'pop3'])
+export function offlineExemptReason(_provider: string) {
+  return 'All mail in this account is stored on this computer, so it is always available offline and fully searchable.'
 }
 
 export interface OfflineMessageRow {
@@ -310,7 +307,8 @@ export class MailOfflineStore {
 
   /**
    * Reclaims local bodies and originals the policy no longer wants. Never
-   * touches Local Folders, drafts, or conversations with pending writes, and
+   * touches Local Folders, drafts, conversations with pending writes, or mail
+   * of a shared mailbox or public folder, and
    * never deletes a message row or anything on the provider.
    */
   evict(accountId: string, context: OfflinePolicyContext): MailOfflineReclaimResult {
@@ -324,7 +322,10 @@ export class MailOfflineStore {
     for (const { id, target } of plan.downgrades) {
       const row = select.get(accountId, id) as DatabaseRow | undefined
       if (!row) continue
-      if (protectedThreads.has(String(row.thread_id)) || json<string[]>(row.label_ids_json, []).includes('DRAFT')) continue
+      const labelIds = json<string[]>(row.label_ids_json, [])
+      if (protectedThreads.has(String(row.thread_id)) || labelIds.includes('DRAFT')) continue
+      // Shared mailbox and public folder mail is downloaded by its owner's own synchronization and cannot be fetched again on demand.
+      if (labelIds.some((label) => label.startsWith('owner:'))) continue
       const rawPath = String(row.raw_path)
       let rawBytes = 0
       try { rawBytes = statSync(rawPath).size } catch { rawBytes = 0 }

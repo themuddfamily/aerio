@@ -26,6 +26,8 @@ export interface FixtureFolder {
   mailbox?: string
   /** EffectiveRights Read; false folders are visible but refuse reads. */
   canRead?: boolean
+  /** EffectiveRights CreateHierarchy in another mailbox or a public folder; defaults to `canWrite`. */
+  canCreateFolders?: boolean
 }
 
 /** Access of the signed-in user to another mailbox (E40). */
@@ -122,6 +124,31 @@ const text = (element: XmlElement | undefined): string => element ? element.text
 
 const parseFragment = (xml: string) => parseXml(xml.replace(/^<t:(\w+)/, `<t:$1 xmlns:t="${TYPES_NS}"`))
 
+/** Header fields, the first text body, and attachment parts of a fixture message, for GetItem property shapes. */
+function mimeSummary(mime: Buffer) {
+  const split = (value: string) => { const at = value.search(/\r?\n\r?\n/); return at < 0 ? { head: value, body: '' } : { head: value.slice(0, at), body: value.slice(at).replace(/^\r?\n\r?\n/, '') } }
+  const field = (head: string, name: string) => new RegExp(`^${name}:[ \\t]*(.*)$`, 'mi').exec(head.replace(/\r?\n[ \t]+/g, ' '))?.[1]?.trim() ?? ''
+  const root = split(mime.toString('utf8'))
+  const boundary = /boundary="?([^";\r\n]+)"?/i.exec(field(root.head, 'Content-Type'))?.[1]
+  const parts = boundary ? root.body.split(`--${boundary}`).slice(1).filter((part) => !part.startsWith('--')).map((part) => split(part.replace(/^\r?\n/, ''))) : [root]
+  const attachments: { name: string; contentType: string; size: number }[] = []
+  let body = ''
+  let html = false
+  for (const part of parts) {
+    const type = field(part.head, 'Content-Type')
+    const name = /filename="?([^";]+)"?/i.exec(field(part.head, 'Content-Disposition'))?.[1]
+    if (name) attachments.push({ name, contentType: type.split(';')[0].trim() || 'application/octet-stream', size: /base64/i.test(field(part.head, 'Content-Transfer-Encoding')) ? Buffer.from(part.body.replace(/\s+/g, ''), 'base64').length : part.body.trim().length })
+    else if (!body) { body = part.body.trim(); html = /text\/html/i.test(type) }
+  }
+  const mailbox = (value: string) => {
+    const address = (/<([^>]+)>/.exec(value)?.[1] ?? value).trim()
+    const name = value.replace(/<[^>]*>/, '').replace(/"/g, '').trim()
+    return `<t:Mailbox>${name ? `<t:Name>${escapeXml(name)}</t:Name>` : ''}<t:EmailAddress>${escapeXml(address)}</t:EmailAddress><t:RoutingType>SMTP</t:RoutingType></t:Mailbox>`
+  }
+  const mailboxes = (name: string) => field(root.head, name).split(',').map((value) => value.trim()).filter(Boolean).map(mailbox).join('')
+  return { header: (name: string) => field(root.head, name), mailboxes, body, html, attachments }
+}
+
 /** Serializes a parsed element back to `t:`-prefixed XML (fixture storage only). */
 export function serialize(element: XmlElement): string {
   const attributes = Object.entries(element.attributes).map(([name, value]) => ` ${name}="${escapeXml(value)}"`).join('')
@@ -215,12 +242,18 @@ export class EwsFixtureServer {
     return folder
   }
 
-  addMessage(folderId: string, input: { subject: string; from?: string; body?: string; isRead?: boolean; flagged?: boolean; importance?: string; conversationId?: string; messageId?: string; received?: string }) {
+  addMessage(folderId: string, input: { subject: string; from?: string; body?: string; isRead?: boolean; flagged?: boolean; importance?: string; conversationId?: string; messageId?: string; received?: string; attachments?: { name: string; contentType?: string; content: string }[] }) {
     const id = this.nextId('M')
     const received = input.received ?? new Date(Date.UTC(2026, 9, 1, 9, 0, this.counter)).toISOString()
+    const textPart = ['Content-Type: text/plain; charset=utf-8', '', input.body ?? `Body of ${input.subject}`]
     const mime = Buffer.from([
       `From: ${input.from ?? 'Grace <grace@contoso.test>'}`, 'To: Ada <ada@contoso.test>', `Subject: ${input.subject}`, `Date: ${new Date(received).toUTCString()}`,
-      `Message-ID: <${input.messageId ?? `${id.replace(/[^A-Za-z0-9]/g, '')}@contoso.test`}>`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', input.body ?? `Body of ${input.subject}`, ''
+      `Message-ID: <${input.messageId ?? `${id.replace(/[^A-Za-z0-9]/g, '')}@contoso.test`}>`, 'MIME-Version: 1.0',
+      ...(input.attachments?.length ? [
+        'Content-Type: multipart/mixed; boundary="fixture-part"', '', '--fixture-part', ...textPart,
+        ...input.attachments.flatMap((attachment) => ['--fixture-part', `Content-Type: ${attachment.contentType ?? 'application/octet-stream'}; name="${attachment.name}"`, `Content-Disposition: attachment; filename="${attachment.name}"`, 'Content-Transfer-Encoding: base64', '', Buffer.from(attachment.content).toString('base64')]),
+        '--fixture-part--'
+      ] : textPart), ''
     ].join('\r\n'))
     const seq = ++this.seq
     const item: FixtureItem = { id, changeKey: `ck${seq}`, folderId, kind: 'message', addedSeq: seq, modifiedSeq: seq, mime, isRead: input.isRead ?? false, flagged: input.flagged ?? false, importance: input.importance ?? 'Normal', conversationId: input.conversationId ?? `CONV-${id}`, received, props: new Map() }
@@ -525,7 +558,7 @@ export class EwsFixtureServer {
     const tag = folder.folderClass === 'IPF.Appointment' ? 'CalendarFolder' : folder.folderClass === 'IPF.Contact' ? 'ContactsFolder' : 'Folder'
     const count = [...this.items.values()].filter((item) => item.folderId === folder.id).length
     const childCount = [...this.folders.values()].filter((item) => item.parentId === folder.id).length
-    return `<t:${tag}><t:FolderId Id="${folder.id}" ChangeKey="${folder.changeKey}"/>${folder.parentId ? `<t:ParentFolderId Id="${folder.parentId}"/>` : ''}<t:FolderClass>${folder.folderClass}</t:FolderClass><t:DisplayName>${escapeXml(folder.displayName)}</t:DisplayName><t:TotalCount>${count}</t:TotalCount><t:ChildFolderCount>${childCount}</t:ChildFolderCount><t:EffectiveRights><t:CreateAssociated>true</t:CreateAssociated><t:CreateContents>${folder.canWrite}</t:CreateContents><t:CreateHierarchy>true</t:CreateHierarchy><t:Delete>${folder.canWrite}</t:Delete><t:Modify>${folder.canWrite}</t:Modify><t:Read>${folder.canRead !== false}</t:Read></t:EffectiveRights></t:${tag}>`
+    return `<t:${tag}><t:FolderId Id="${folder.id}" ChangeKey="${folder.changeKey}"/>${folder.parentId ? `<t:ParentFolderId Id="${folder.parentId}"/>` : ''}<t:FolderClass>${folder.folderClass}</t:FolderClass><t:DisplayName>${escapeXml(folder.displayName)}</t:DisplayName><t:TotalCount>${count}</t:TotalCount><t:ChildFolderCount>${childCount}</t:ChildFolderCount><t:EffectiveRights><t:CreateAssociated>true</t:CreateAssociated><t:CreateContents>${folder.canWrite}</t:CreateContents><t:CreateHierarchy>${folder.mailbox ? folder.canCreateFolders ?? folder.canWrite : true}</t:CreateHierarchy><t:Delete>${folder.canWrite}</t:Delete><t:Modify>${folder.canWrite}</t:Modify><t:Read>${folder.canRead !== false}</t:Read></t:EffectiveRights></t:${tag}>`
   }
 
   private getFolder(element: XmlElement) {
@@ -575,6 +608,9 @@ export class EwsFixtureServer {
     const spec = child(element, 'Folders')?.children[0]
     const name = text(child(spec, 'DisplayName'))
     if (!parent) return reply('CreateFolder', [fail('CreateFolder', 'ErrorParentFolderNotFound')])
+    // Other mailboxes and public folders (E40): subfolders need CreateHierarchy on the parent.
+    const refused = this.denied(parent) ?? (parent.mailbox && !(parent.canCreateFolders ?? parent.canWrite) ? 'ErrorAccessDenied' : undefined)
+    if (refused) return reply('CreateFolder', [fail('CreateFolder', refused)])
     if ([...this.folders.values()].some((folder) => folder.parentId === parent.id && folder.displayName.toLowerCase() === name.toLowerCase())) return reply('CreateFolder', [fail('CreateFolder', 'ErrorFolderExists')])
     const folder = this.addFolder(name, text(child(spec, 'FolderClass')) || 'IPF.Note', parent.id)
     return reply('CreateFolder', [ok('CreateFolder', `<m:Folders><t:Folder><t:FolderId Id="${folder.id}" ChangeKey="${folder.changeKey}"/></t:Folder></m:Folders>`)])
@@ -584,6 +620,8 @@ export class EwsFixtureServer {
     const change = child(child(element, 'FolderChanges'), 'FolderChange')
     const folder = this.resolveFolder(change?.children[0])
     if (!folder) return reply('UpdateFolder', [fail('UpdateFolder', 'ErrorFolderNotFound')])
+    const refused = this.writeDenied(folder)
+    if (refused) return reply('UpdateFolder', [fail('UpdateFolder', refused)])
     const name = text(child(child(child(child(change, 'Updates'), 'SetFolderField'), 'Folder'), 'DisplayName'))
     if (name) folder.displayName = name
     folder.modifiedSeq = ++this.hierarchySeq
@@ -602,8 +640,11 @@ export class EwsFixtureServer {
   private deleteFolder(element: XmlElement) {
     const folder = this.resolveFolder(child(element, 'FolderIds')?.children[0])
     if (!folder || folder.distinguished) return reply('DeleteFolder', [fail('DeleteFolder', folder ? 'ErrorDeleteDistinguishedFolder' : 'ErrorFolderNotFound')])
-    const trash = this.folder('deleteditems')
-    if (element.attributes.DeleteType === 'MoveToDeletedItems') {
+    const refused = this.writeDenied(folder)
+    if (refused) return reply('DeleteFolder', [fail('DeleteFolder', refused)])
+    // A folder of another mailbox goes to that mailbox's Deleted Items; public folders have none and are removed.
+    const trash = folder.mailbox && folder.mailbox !== 'public' ? this.mailboxFolder(folder.mailbox, 'deleteditems') : this.folder('deleteditems')
+    if (element.attributes.DeleteType === 'MoveToDeletedItems' && folder.mailbox !== 'public') {
       folder.parentId = trash.id
       folder.modifiedSeq = ++this.hierarchySeq
     } else {
@@ -615,9 +656,24 @@ export class EwsFixtureServer {
 
   // --- Items -----------------------------------------------------------------------------------
 
-  private itemXml(item: FixtureItem, includeMime = false) {
+  /** Requested header, body and attachment properties of a message (item:Subject, message:From, item:Body, ...). */
+  private messageProperties(item: FixtureItem, properties: Set<string>) {
+    if (!item.mime || !properties.size) return ''
+    const summary = mimeSummary(item.mime)
+    const simple = (uri: string, tag: string, value: string) => properties.has(uri) && value ? `<t:${tag}>${escapeXml(value)}</t:${tag}>` : ''
+    const list = (uri: string, tag: string, value: string) => properties.has(uri) && value ? `<t:${tag}>${value}</t:${tag}>` : ''
+    return simple('item:Subject', 'Subject', summary.header('Subject')) + list('message:From', 'From', summary.mailboxes('From')) +
+      list('message:ToRecipients', 'ToRecipients', summary.mailboxes('To')) + list('message:CcRecipients', 'CcRecipients', summary.mailboxes('Cc')) +
+      simple('message:InternetMessageId', 'InternetMessageId', summary.header('Message-ID')) + simple('message:References', 'References', summary.header('References')) +
+      simple('item:InReplyTo', 'InReplyTo', summary.header('In-Reply-To')) + simple('item:Preview', 'Preview', summary.body.replace(/\s+/g, ' ').slice(0, 255)) +
+      (properties.has('item:HasAttachments') ? `<t:HasAttachments>${summary.attachments.length > 0}</t:HasAttachments>` : '') +
+      (properties.has('item:Attachments') && summary.attachments.length ? `<t:Attachments>${summary.attachments.map((attachment, index) => `<t:FileAttachment><t:AttachmentId Id="${item.id}-att${index}"/><t:Name>${escapeXml(attachment.name)}</t:Name><t:ContentType>${escapeXml(attachment.contentType)}</t:ContentType><t:Size>${attachment.size}</t:Size><t:IsInline>false</t:IsInline></t:FileAttachment>`).join('')}</t:Attachments>` : '') +
+      (properties.has('item:Body') ? `<t:Body BodyType="${summary.html ? 'HTML' : 'Text'}">${escapeXml(summary.body)}</t:Body>` : '')
+  }
+
+  private itemXml(item: FixtureItem, includeMime = false, properties?: Set<string>) {
     if (item.kind === 'message') {
-      return `<t:Message>${includeMime && item.mime ? `<t:MimeContent CharacterSet="UTF-8">${item.mime.toString('base64')}</t:MimeContent>` : ''}<t:ItemId Id="${item.id}" ChangeKey="${item.changeKey}"/><t:ParentFolderId Id="${item.folderId}"/><t:ItemClass>IPM.Note</t:ItemClass><t:Size>${item.mime?.length ?? 0}</t:Size><t:DateTimeReceived>${item.received}</t:DateTimeReceived><t:Importance>${item.importance}</t:Importance><t:IsDraft>${Boolean(item.isDraft)}</t:IsDraft><t:Flag><t:FlagStatus>${item.flagged ? 'Flagged' : 'NotFlagged'}</t:FlagStatus></t:Flag><t:ConversationId Id="${item.conversationId}"/><t:IsRead>${item.isRead}</t:IsRead></t:Message>`
+      return `<t:Message>${includeMime && item.mime ? `<t:MimeContent CharacterSet="UTF-8">${item.mime.toString('base64')}</t:MimeContent>` : ''}<t:ItemId Id="${item.id}" ChangeKey="${item.changeKey}"/><t:ParentFolderId Id="${item.folderId}"/><t:ItemClass>IPM.Note</t:ItemClass><t:Size>${item.mime?.length ?? 0}</t:Size><t:DateTimeReceived>${item.received}</t:DateTimeReceived><t:Importance>${item.importance}</t:Importance><t:IsDraft>${Boolean(item.isDraft)}</t:IsDraft><t:Flag><t:FlagStatus>${item.flagged ? 'Flagged' : 'NotFlagged'}</t:FlagStatus></t:Flag><t:ConversationId Id="${item.conversationId}"/><t:IsRead>${item.isRead}</t:IsRead>${properties ? this.messageProperties(item, properties) : ''}</t:Message>`
     }
     if (item.kind === 'note') {
       const attachments = item.attachments?.length ? `<t:Attachments>${item.attachments.map((attachment) => `<t:FileAttachment><t:AttachmentId Id="${attachment.id}"/><t:Name>${escapeXml(attachment.name)}</t:Name><t:ContentType>${escapeXml(attachment.contentType)}</t:ContentType>${attachment.contentId ? `<t:ContentId>${escapeXml(attachment.contentId)}</t:ContentId>` : ''}<t:Size>${attachment.content.length}</t:Size><t:IsInline>${attachment.isInline}</t:IsInline></t:FileAttachment>`).join('')}</t:Attachments>` : ''
@@ -658,11 +714,12 @@ export class EwsFixtureServer {
 
   private getItem(element: XmlElement) {
     const includeMime = text(child(child(element, 'ItemShape'), 'IncludeMimeContent')).trim() === 'true'
+    const properties = new Set(children(child(child(element, 'ItemShape'), 'AdditionalProperties'), 'FieldURI').map((uri) => uri.attributes.FieldURI ?? ''))
     return reply('GetItem', (child(element, 'ItemIds')?.children ?? []).map((id) => {
       const item = this.items.get(id.attributes.Id ?? '')
       const denied = item ? this.denied(this.folders.get(item.folderId)) : undefined
       if (denied) return fail('GetItem', denied)
-      return item ? ok('GetItem', `<m:Items>${this.itemXml(item, includeMime)}</m:Items>`) : fail('GetItem', 'ErrorItemNotFound', 'The specified object was not found in the store.')
+      return item ? ok('GetItem', `<m:Items>${this.itemXml(item, includeMime, properties)}</m:Items>`) : fail('GetItem', 'ErrorItemNotFound', 'The specified object was not found in the store.')
     }))
   }
 
@@ -878,7 +935,9 @@ export class EwsFixtureServer {
     const view = child(element, 'IndexedPageItemView')
     const offset = Number(view?.attributes.Offset ?? 0)
     const max = Number(view?.attributes.MaxEntriesReturned ?? 1000)
-    const all = [...this.items.values()].filter((item) => item.folderId === folder.id)
+    // A QueryString (AQS) matches words anywhere in the message, like the content index.
+    const query = text(child(element, 'QueryString')).trim().toLowerCase()
+    const all = [...this.items.values()].filter((item) => item.folderId === folder.id && (!query || Boolean(item.mime?.toString('utf8').toLowerCase().includes(query))))
     const page = all.slice(offset, offset + max)
     const last = offset + page.length >= all.length
     return reply('FindItem', [ok('FindItem', `<m:RootFolder IndexedPagingOffset="${offset + page.length}" TotalItemsInView="${all.length}" IncludesLastItemInRange="${last}"><t:Items>${page.map((item) => this.itemXml(item)).join('')}</t:Items></m:RootFolder>`)])

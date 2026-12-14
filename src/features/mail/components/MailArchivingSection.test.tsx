@@ -89,6 +89,20 @@ describe('MailArchivingSection', () => {
     expect(onToast).toHaveBeenCalledWith('Automatic archiving is on')
   })
 
+  it('offers a POP3 account only permanent deletion, including for a policy saved with Trash', async () => {
+    const user = userEvent.setup()
+    archiving.get.mockResolvedValue(status({ deleteUnavailable: undefined, trashUnavailable: 'POP3 servers have no Trash folder.' }))
+    archiving.save.mockImplementation(async (input) => status({ policy: { ...savedPolicy, ...input } }))
+    render(<MailArchivingSection account={account({ provider: 'pop3' })} onToast={vi.fn()} />)
+    await screen.findByText(/Next run/)
+    expect(screen.getByRole('option', { name: /Move the server copy to Trash/ })).toBeDisabled()
+    expect(screen.getByRole('option', { name: /Delete the server copy permanently/ })).toBeEnabled()
+    expect(screen.getByLabelText('After the local copy is verified')).toHaveValue('delete')
+    expect(screen.getByText(/POP3 servers have no Trash/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Save archive policy/ }))
+    await waitFor(() => expect(archiving.save).toHaveBeenCalledWith(expect.objectContaining({ removal: 'delete' })))
+  })
+
   it('resumes a paused run, shows per-message details, and starts a run now', async () => {
     const user = userEvent.setup()
     archiving.get.mockResolvedValue(status({ jobs: [job({ status: 'paused', pending: 2, done: 1, failed: 0, error: 'There is not enough free disk space to save archived mail.' })] }))

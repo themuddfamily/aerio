@@ -32,6 +32,8 @@ export interface MailboxFolderAccess {
   canCreate: boolean
   canModify: boolean
   canDelete: boolean
+  /** Exchange EffectiveRights CreateHierarchy: subfolders may be created here. Unset when the server reports no such right (Graph). */
+  canCreateFolders?: boolean
   /** Public folders: shown in the sidebar and synchronized. */
   subscribed?: boolean
   error?: string
@@ -86,6 +88,29 @@ export interface UpdateMailboxOwnerInput {
   ownerId: string
   displayName?: string
   sendMode?: MailboxSendMode
+}
+
+/** A folder to create in another mailbox or under a public folder; without `parentFolderId` it goes to the top level. */
+export interface CreateOwnerFolderInput {
+  accountId: string
+  ownerId: string
+  parentFolderId?: string
+  name: string
+}
+
+export interface RenameOwnerFolderInput {
+  accountId: string
+  ownerId: string
+  folderId: string
+  name: string
+}
+
+export interface DeleteOwnerFolderInput {
+  accountId: string
+  ownerId: string
+  folderId: string
+  /** The folder still holds cached messages and the user confirmed deleting them with it. */
+  confirmNonEmpty?: boolean
 }
 
 export interface DiscoveredMailbox {
@@ -170,6 +195,12 @@ export interface MailboxOwnersApi {
     save(input: SaveDelegateInput): Promise<MailboxDelegation>
     remove(accountId: string, address: string): Promise<MailboxDelegation>
     setMeetingDelivery(accountId: string, delivery: MeetingRequestDelivery): Promise<MailboxDelegation>
+  }
+  /** Mail folders of another mailbox or public folders, addressed by owner and folder id. */
+  folders: {
+    create(input: CreateOwnerFolderInput): Promise<MailboxOwnerSummary>
+    rename(input: RenameOwnerFolderInput): Promise<MailboxOwnerSummary>
+    delete(input: DeleteOwnerFolderInput): Promise<MailboxOwnerSummary | undefined>
   }
   held: {
     list(accountId?: string): Promise<HeldMailboxOperation[]>

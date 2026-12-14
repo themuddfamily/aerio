@@ -6,7 +6,8 @@ import { WEBEX_SCOPES, ZOOM_SCOPES } from './meeting-host-providers'
 import type { HostedMeeting, OnlineMeetingConnector, OnlineMeetingRequest } from './online-meetings'
 
 // Zoom (REST v2) and Webex (Meetings API) connectors (E47). Each meeting's agenda carries the creation
-// request id, which is what findMeeting matches after an uncertain outcome.
+// request id, which is what findMeeting matches after an uncertain outcome. Webex meetings also carry it as an
+// integration tag (integrationTags), which the host cannot edit away in the Webex scheduler as they can the agenda.
 
 export const requestMarker = (requestId: string) => `aerio-${requestId}`
 export const meetingAgenda = (requestId: string) => `Scheduled from Aerio (reference ${requestMarker(requestId)})`
@@ -117,6 +118,7 @@ interface WebexMeeting {
   meetingNumber?: string
   title?: string
   agenda?: string
+  integrationTags?: string[]
   password?: string
   phoneAndVideoSystemPassword?: string
   webLink?: string
@@ -153,6 +155,8 @@ export class WebexMeetingConnector implements OnlineMeetingConnector {
     return {
       title: request.title.slice(0, 128),
       agenda: meetingAgenda(request.requestId),
+      // An external key for the integration's own lookups; sent on PUT as well, which replaces the meeting.
+      integrationTags: [requestMarker(request.requestId)],
       start: utcSeconds(request.start),
       end: utcSeconds(request.end),
       ...(request.timeZone ? { timezone: request.timeZone } : {})
@@ -167,12 +171,24 @@ export class WebexMeetingConnector implements OnlineMeetingConnector {
   async findMeeting(request: OnlineMeetingRequest) {
     const marker = requestMarker(request.requestId)
     const day = 24 * 60 * 60_000
-    const list = await this.http.request<{ items?: WebexMeeting[] }>('GET', this.http.url('/meetings', {
+    const window = {
       from: utcSeconds(new Date(Date.parse(request.start) - day).toISOString()),
       to: utcSeconds(new Date(Date.parse(request.end) + day).toISOString()),
       max: 100
-    }))
-    const match = list?.items?.find((item) => item.agenda?.includes(marker))
+    }
+    // Every result is checked here, so a filter Webex ignored can never return someone else's meeting.
+    const matching = (list: { items?: WebexMeeting[] } | undefined) =>
+      list?.items?.find((item) => (Array.isArray(item.integrationTags) && item.integrationTags.includes(marker)) || item.agenda?.includes(marker))
+    // First by integration tag: exact, and not limited to the first 100 meetings of a busy window.
+    let match: WebexMeeting | undefined
+    try {
+      match = matching(await this.http.request<{ items?: WebexMeeting[] }>('GET', this.http.url('/meetings', { ...window, integrationTag: marker })))
+    } catch (error) {
+      // A refused filter (400) falls back to the plain listing; any other failure leaves the outcome unknown.
+      if (!(error instanceof MeetingHostRequestError) || error.status !== 400) throw error
+    }
+    // Then the plain listing, matched by tag or agenda marker, for meetings created before tags were sent.
+    match ??= matching(await this.http.request<{ items?: WebexMeeting[] }>('GET', this.http.url('/meetings', window)))
     return match ? mapWebexMeeting(match) : undefined
   }
 

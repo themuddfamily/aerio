@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { MailActionKind, MailLabel, MailSendOptions } from '@shared/types/mail-types'
 import type { XmlElement } from '../productivity/dav/dav-xml'
-import { EwsClient, EwsError, MAIL_SYNC_PROPERTIES, setItemField, t, tBool, tText, type EwsFolder, type EwsHierarchyChange } from './ews-client'
-import { element, ts, type FolderRef } from './ews-xml'
+import { EwsClient, EwsError, MAIL_SYNC_PROPERTIES, setItemField, t, tBool, tText, type EwsFolder, type EwsHierarchyChange, type ItemShapeOptions } from './ews-client'
+import { element, folderIdXml, m, ts, xmlText, type FolderRef } from './ews-xml'
 
 // Exchange mail synchronization into Aerio's mail store. It runs in the mail worker and keeps the
 // same shape as the Graph route: folders become `folder:<FolderId>` labels, and messages are
@@ -28,7 +28,8 @@ export interface ExchangeFolderSummary {
 
 export interface ExchangeProviderState {
   hierarchy?: { syncState: string; folders: Record<string, ExchangeFolderSummary> }
-  folders: Record<string, { syncState?: string }>
+  /** `windowStart` is the sync window the folder's listing started with (E36): an ISO date, or 'all'. */
+  folders: Record<string, { syncState?: string; windowStart?: string }>
   /** Distinguished folder name (inbox, sentitems, drafts, deleteditems, junkemail, archive, msgfolderroot) → FolderId. */
   special: Record<string, string>
 }
@@ -53,7 +54,8 @@ export function exchangeLabels(accountId: string, folders: ExchangeFolderSummary
   }))
 }
 
-export function exchangeMessageLabels(folderId: string, special: Record<string, string>, item: XmlElement) {
+/** Labels of a message in a folder; without an item, the labels every message of the folder carries. */
+export function exchangeMessageLabels(folderId: string, special: Record<string, string>, item?: XmlElement) {
   const labels = [`folder:${folderId}`]
   for (const [name, label] of Object.entries(SPECIAL_LABELS)) if (special[name] === folderId) labels.push(label)
   if (tBool(item, 'IsDraft') && special.drafts === folderId) labels.push('DRAFT')
@@ -67,6 +69,31 @@ export function exchangeMessageLabels(folderId: string, special: Record<string, 
 const itemDate = (item: XmlElement) => {
   const value = tText(item, 'DateTimeReceived') ?? tText(item, 'DateTimeSent')
   return value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined
+}
+export const exchangeItemDate = itemDate
+
+// GetItem shapes for messages stored without their MIME original (E36): header properties and
+// attachment metadata, plus the body. GetItem lists attachments without their content.
+const MAIL_HEADER_PROPERTIES = [...MAIL_SYNC_PROPERTIES, 'item:Subject', 'message:From', 'message:ToRecipients', 'message:CcRecipients', 'message:InternetMessageId', 'message:References', 'item:InReplyTo', 'item:HasAttachments', 'item:Attachments', 'item:Preview']
+export const EXCHANGE_HEADER_SHAPE: ItemShapeOptions = { baseShape: 'IdOnly', properties: MAIL_HEADER_PROPERTIES }
+export const EXCHANGE_BODY_SHAPE: ItemShapeOptions = { baseShape: 'IdOnly', properties: [...MAIL_HEADER_PROPERTIES, 'item:Body'], bodyType: 'Best' }
+
+export interface ExchangePendingItem { id: string; threadId: string; remoteUid: string; remoteFolderId?: string }
+
+/**
+ * Offline download and synchronization scope (E36) for one sync pass. Without it every listed
+ * message is inventoried and downloaded in full.
+ */
+export interface ExchangeSyncScope<TRecord> {
+  /** Start of the sync window for a folder's labels; undefined when all of its mail is in scope. */
+  windowStart(labels: string[]): Date | undefined
+  /** 'outside': not cached and outside every window, so not inventoried. 'current': cached with what its places want. */
+  plan(messageId: string, date: string | undefined, labels: string[]): 'outside' | 'current' | 'download'
+  /**
+   * Policy-aware download of pending messages, in request order: the stored record, an error, or
+   * undefined when nothing was stored. Absent when everything downloads in full (the MIME batch path).
+   */
+  download?(items: ExchangePendingItem[], folders: { special: Record<string, string>; folderIds: Set<string> }): Promise<({ record: TRecord; isNew: boolean } | Error | undefined)[]>
 }
 
 /** The subset of MailDatabase the Exchange sync needs (kept narrow for tests). */
@@ -106,6 +133,7 @@ export interface ExchangeMailSyncDeps<TRecord> {
   /** Waits while paused/offline and throws when sync must stop. */
   checkpoint?(): Promise<void>
   pageSize?: number
+  scope?: ExchangeSyncScope<TRecord>
 }
 
 export const emptyExchangeState = (): ExchangeProviderState => ({ folders: {}, special: {} })
@@ -179,6 +207,13 @@ export async function syncExchangeMail<TRecord>(deps: ExchangeMailSyncDeps<TReco
   const shape = { baseShape: 'IdOnly' as const, properties: MAIL_SYNC_PROPERTIES }
   for (const folder of mailFolders) {
     let syncState = state.folders[folder.id]?.syncState
+    // SyncFolderItems has no date filter, so a sync window (E36) decides which listed messages are
+    // inventoried. A window that now reaches further back lists the folder again from the start.
+    const windowStart = deps.scope?.windowStart(exchangeMessageLabels(folder.id, state.special))?.toISOString() ?? 'all'
+    let listedFrom = state.folders[folder.id]?.windowStart
+    if (deps.scope && syncState && listedFrom && listedFrom !== 'all' && (windowStart === 'all' || windowStart < listedFrom)) syncState = undefined
+    if (deps.scope && !syncState) listedFrom = windowStart
+    const folderCheckpoint = () => ({ syncState, ...(listedFrom ? { windowStart: listedFrom } : {}) })
     // After an invalid state the folder is listed again from scratch, and messages the new
     // listing does not include are removed once it completes; checkpoints wait for that.
     let resync = false
@@ -192,6 +227,7 @@ export async function syncExchangeMail<TRecord>(deps: ExchangeMailSyncDeps<TReco
         if (error instanceof EwsError && error.code === 'ErrorInvalidSyncStateData' && syncState) {
           syncState = undefined
           resync = true
+          if (deps.scope) listedFrom = windowStart
           continue
         }
         if (error instanceof EwsError && (error.code === 'ErrorFolderNotFound' || error.code === 'ErrorItemNotFound')) break
@@ -204,25 +240,25 @@ export async function syncExchangeMail<TRecord>(deps: ExchangeMailSyncDeps<TReco
           continue
         }
         if (change.type === 'read-flag') { refresh.push(change.id); continue }
-        applyItem(database, accountId, folder.id, state.special, change.item, change.id, seen)
+        applyItem(database, accountId, folder.id, state.special, change.item, change.id, seen, deps.scope)
       }
       if (refresh.length) {
         for (const item of await client.getItems(refresh, shape)) {
           if (item instanceof EwsError) continue
           const id = t(item, 'ItemId')?.attributes.Id
-          if (id) applyItem(database, accountId, folder.id, state.special, item, id, seen)
+          if (id) applyItem(database, accountId, folder.id, state.special, item, id, seen, deps.scope)
         }
       }
       syncState = result.syncState
       if (!resync) {
-        state.folders[folder.id] = { syncState }
+        state.folders[folder.id] = folderCheckpoint()
         database.setProviderState(accountId, state)
       }
       if (result.includesLastItemInRange) break
     }
     if (resync) {
       database.reconcileRemoteFolder(accountId, folder.id, seen)
-      state.folders[folder.id] = { syncState }
+      state.folders[folder.id] = folderCheckpoint()
       database.setProviderState(accountId, state)
     }
     deps.progress?.('inventory', `Indexed ${folder.displayName}`)
@@ -238,6 +274,17 @@ export async function syncExchangeMail<TRecord>(deps: ExchangeMailSyncDeps<TReco
     const valid = pending.filter((item) => item.remoteUid)
     for (const item of pending) if (!item.remoteUid) database.markSyncItem(accountId, item.id, 'failed', 'The Exchange item reference is missing')
     if (!valid.length) continue
+    if (deps.scope?.download) {
+      // Each message is downloaded as its places ask: in full, without attachments, or headers only (E36).
+      const outcomes = await deps.scope.download(valid.map((item) => ({ ...item, remoteUid: item.remoteUid! })), { special: state.special, folderIds })
+      for (const [index, item] of valid.entries()) {
+        const outcome = outcomes[index]
+        if (outcome instanceof EwsError && outcome.code === 'ErrorItemNotFound') database.deleteMessage(accountId, item.id)
+        else if (outcome instanceof Error) database.markSyncItem(accountId, item.id, 'failed', outcome.message)
+        else if (outcome?.isNew) newRecords.push(outcome.record)
+      }
+      continue
+    }
     const results = await client.getMime(valid.map((item) => item.remoteUid!))
     for (const [index, result] of results.entries()) {
       const item = valid[index]
@@ -271,15 +318,49 @@ export async function syncExchangeMail<TRecord>(deps: ExchangeMailSyncDeps<TReco
   return { firstSync, newRecords, state }
 }
 
-function applyItem(database: ExchangeMailDatabase, accountId: string, folderId: string, special: Record<string, string>, item: XmlElement, itemId: string, seen: Set<string>) {
+function applyItem(database: ExchangeMailDatabase, accountId: string, folderId: string, special: Record<string, string>, item: XmlElement, itemId: string, seen: Set<string>, scope?: Pick<ExchangeSyncScope<unknown>, 'plan'>) {
   const id = exchangeMessageId(itemId)
   seen.add(id)
+  const labels = exchangeMessageLabels(folderId, special, item)
+  // Mail outside every sync window that is not cached stays off the inventory until a window widens (E36).
+  const plan = scope?.plan(id, itemDate(item), labels)
+  if (plan === 'outside') return
   const threadId = exchangeThreadId(t(item, 'ConversationId')?.attributes.Id, itemId)
   database.addInventory(accountId, [{ id, threadId, remoteFolderId: folderId, remoteUid: itemId }])
   if (database.hasMessage(accountId, id)) {
-    database.updateMessageLabels(accountId, id, exchangeMessageLabels(folderId, special, item), `ews:${t(item, 'ItemId')?.attributes.ChangeKey ?? ''}`, { remoteFolderId: folderId, remoteUid: itemId })
-    database.markSyncItem(accountId, id, 'complete')
+    database.updateMessageLabels(accountId, id, labels, `ews:${t(item, 'ItemId')?.attributes.ChangeKey ?? ''}`, { remoteFolderId: folderId, remoteUid: itemId })
+    // A cached message that needs more than it stores stays queued for the download below.
+    database.markSyncItem(accountId, id, plan === 'download' ? 'pending' : 'complete')
   }
+}
+
+/**
+ * Searches mail folders on the server with FindItem and an AQS QueryString (E36), which uses the
+ * mailbox's content index. FindItem searches one folder per request (Shallow traversal).
+ */
+export async function searchExchangeMail(client: Pick<EwsClient, 'call'>, folderIds: string[], query: string, limit: number) {
+  const hits: { itemId: string; folderId: string }[] = []
+  for (const folderId of folderIds) {
+    if (hits.length >= limit) break
+    const [message] = await client.call('FindItem', `<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:IndexedPageItemView MaxEntriesReturned="${limit - hits.length}" Offset="0" BasePoint="Beginning"/><m:ParentFolderIds>${folderIdXml({ id: folderId, distinguished: false })}</m:ParentFolderIds><m:QueryString>${xmlText(query)}</m:QueryString></m:FindItem>`)
+    if (!message) continue
+    if (message.responseClass === 'Error') {
+      if (message.code === 'ErrorFolderNotFound' || message.code === 'ErrorItemNotFound') continue
+      throw new EwsError(message.message ?? `Exchange could not search this mailbox (${message.code})`, message.code)
+    }
+    for (const item of t(m(message.element, 'RootFolder'), 'Items')?.children ?? []) {
+      const itemId = t(item, 'ItemId')?.attributes.Id
+      if (itemId && hits.length < limit) hits.push({ itemId, folderId })
+    }
+  }
+  return hits
+}
+
+/** The mail folders the last sync knew, for a server search. */
+export function exchangeMailFolderIds(state: ExchangeProviderState) {
+  const ids = Object.values(state.hierarchy?.folders ?? {}).filter(isMailFolder).map((folder) => folder.id)
+  for (const [name, id] of Object.entries(state.special ?? {})) if (name !== 'msgfolderroot') ids.push(id)
+  return [...new Set(ids)]
 }
 
 // --- Mail actions -------------------------------------------------------------------------------

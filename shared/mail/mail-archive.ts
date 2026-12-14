@@ -6,7 +6,7 @@ export const MAIL_ARCHIVE_MAX_MONTHS = 1_200
 export const MAIL_ARCHIVE_MAX_FOLDERS = 500
 const DAY_MS = 24 * 60 * 60_000
 
-export function defaultMailArchivePolicy(accountId: string): MailArchivePolicyInput {
+export function defaultMailArchivePolicy(accountId: string, provider?: MailProviderId): MailArchivePolicyInput {
   return {
     accountId,
     enabled: false,
@@ -18,7 +18,7 @@ export function defaultMailArchivePolicy(accountId: string): MailArchivePolicyIn
     exclude: { starred: true, unread: true, pinned: true, drafts: true, sent: false, folderIds: [] },
     destinationLabelId: '',
     subfolders: { perAccount: true, perYear: true, mirrorSourcePath: false },
-    removal: 'trash'
+    removal: mailArchiveTrashUnavailable(provider) ? 'delete' : 'trash'
   }
 }
 
@@ -44,6 +44,12 @@ export function nextMailArchiveRun(from: Date, frequency: MailArchiveFrequency) 
 /** Why permanent deletion cannot be chosen for an account, or undefined when it can. */
 export function mailArchiveDeleteUnavailable(provider: MailProviderId | undefined) {
   if (provider === 'gmail') return 'Gmail permanent deletion needs full mailbox access, which Aerio does not request. Archived Gmail messages go to Trash, which Gmail empties after 30 days.'
+  return undefined
+}
+
+/** Why moving the server copy to Trash cannot be chosen for an account, or undefined when it can. */
+export function mailArchiveTrashUnavailable(provider: MailProviderId | undefined) {
+  if (provider === 'pop3') return 'POP3 servers have no Trash folder, so archived POP3 messages can only be deleted from the server permanently. Choose “Delete the server copy permanently”.'
   return undefined
 }
 
@@ -76,10 +82,8 @@ export function validateMailArchivePolicy(input: unknown, provider?: MailProvide
   if (typeof value.olderThan !== 'number' || !Number.isInteger(value.olderThan) || value.olderThan < 1 || value.olderThan > max) throw new Error(`Enter an age between 1 and ${max} ${value.unit}`)
   if (value.frequency !== 'daily' && value.frequency !== 'weekly' && value.frequency !== 'monthly') throw new Error('Choose how often to archive')
   if (value.removal !== 'trash' && value.removal !== 'delete') throw new Error('Choose what happens to the server copy')
-  if (value.removal === 'delete') {
-    const reason = mailArchiveDeleteUnavailable(provider)
-    if (reason) throw new Error(reason)
-  }
+  const removalReason = value.removal === 'delete' ? mailArchiveDeleteUnavailable(provider) : mailArchiveTrashUnavailable(provider)
+  if (removalReason) throw new Error(removalReason)
   const exclude = value.exclude as Partial<MailArchivePolicyInput['exclude']> | undefined
   if (!exclude || typeof exclude !== 'object') throw new Error('Choose which messages to keep')
   const subfolders = value.subfolders as Partial<MailArchivePolicyInput['subfolders']> | undefined

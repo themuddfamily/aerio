@@ -8,10 +8,9 @@ is stored on this computer and how far back synchronization reaches.
 Changing these settings never deletes or changes mail on the server. It only
 decides what Aerio keeps locally.
 
-Local Folders and POP3 accounts keep all of their mail on this computer, so
-they have no scope to configure and are never trimmed. On-premises Exchange
-(EWS) accounts always download full offline content; their sync does not
-support a scope yet, and the settings say so.
+Gmail, Microsoft 365, IMAP and on-premises Exchange (EWS) accounts can all be
+scoped. Local Folders and POP3 accounts keep all of their mail on this
+computer, so they have no scope to configure and are never trimmed.
 
 ## Settings
 
@@ -44,7 +43,7 @@ override. Account settings list every override with a **Use default** button.
 
 Inbox, Sent, Drafts, Spam and Trash overrides follow the folder's role, so an
 Inbox override applies to Gmail's `INBOX` label, an IMAP server's INBOX and
-Microsoft's Inbox alike.
+the Inbox of Microsoft 365 and Exchange alike.
 
 ### Load more and Load all
 
@@ -77,6 +76,16 @@ is outside the scope only when every place it is in excludes it.
 | Gmail | `messages.get?format=raw` | `format=full` (attachments stay references) | `format=metadata` | `messages.list?q=after:<epoch>`; widening lists `before:` the old start | `messages.list?q=` |
 | Microsoft 365 | `/messages/{id}/$value` (MIME) | `$select` header fields plus `body`, and the attachment list without content | `$select` header fields | delta with `$filter=receivedDateTime ge …`; widening starts a new delta | `/me/messages?$search=` |
 | IMAP | `FETCH BODY[]` | `FETCH BODYSTRUCTURE`, header fields, then only the text parts | `FETCH BODYSTRUCTURE` and header fields | `UID SEARCH SINCE` per folder (all UIDs are still listed, so deletions are seen) | `UID SEARCH TEXT` in each folder |
+| Exchange (EWS) | `GetItem` with `IncludeMimeContent` | `GetItem` header properties, `item:Body` and the attachment list without content | `GetItem` header properties and the attachment list | `SyncFolderItems` lists every message with its received date; only mail inside the window is queued. Widening lists the folder again from the start | `FindItem` with a `QueryString` in each mail folder |
+
+Exchange has no date filter on `SyncFolderItems`, so the window is applied on
+this computer to the listing (ids, flags and dates only — no message content).
+A window therefore saves disk space and download volume, but the first listing
+of a large folder takes as long as without one. Because every message is
+listed, moves and deletions are always seen, including for mail outside the
+window. With the default scope (full content, all mail) Exchange keeps its
+batched MIME download; any other scope reads a batch's header properties with
+one `GetItem` and then fetches each message's body or original.
 
 When folders of one account use different policies, Aerio first reads a
 message's labels and date (one small request) and then downloads exactly what
@@ -132,11 +141,20 @@ When a search is active and some of the searched accounts are not fully
 downloaded, the search bar shows **Search covers downloaded mail only**, with
 the reasons in its tooltip (mail outside the window, messages with only
 headers, attachments not downloaded, a mailbox still downloading). For Gmail,
-Microsoft 365 and IMAP accounts it offers **Search server**, which runs the
-same words on the provider across the whole mailbox (up to 250 matches per
-account), adds matches that were not cached as header rows, and lists the
+Microsoft 365, IMAP and Exchange accounts it offers **Search server**, which
+runs the same words on the provider across the whole mailbox (up to 250 matches
+per account), adds matches that were not cached as header rows, and lists the
 matching conversations; **Show downloaded results** returns to the local search.
 Archived accounts can't be searched on the server and say so.
+
+On Exchange the server search uses the mailbox's content index (an AQS
+`QueryString`), one request per mail folder of the account's own mailbox. It
+depends on Exchange Search being healthy for that mailbox: a mailbox whose
+index is disabled or still being built returns few or no matches, and Exchange's
+error is shown when it refuses the query. Shared and delegated mailboxes and
+public folders are not included in the server search. Their mail is also left
+out of storage reclamation: it stays fully downloaded whatever the account's
+offline settings are, because it cannot be fetched again on demand.
 
 ## Tradeoffs
 
@@ -166,6 +184,15 @@ restore.
 - A Microsoft delta started with a window keeps that filter until the window
   widens, so mail moved into a folder from before the window is not listed by
   that delta.
+- Exchange header-only and body-only messages are built from item properties,
+  not from the MIME original: only the common headers (From, To, Cc, Subject,
+  Date, Message-ID, References, In-Reply-To) are stored until the original is
+  downloaded, and inline images appear in the attachment list until then. A
+  sender without an SMTP address (some internal or system senders) shows its
+  display name only.
+- Exchange lists a folder again from the start when its window widens (Load
+  more, Load all, a larger window). Only ids, flags and dates are transferred,
+  but on a very large folder this takes a while before older mail appears.
 - [Automatic archiving](automatic-archiving.md) and **Copy to Local Folders**
   need the original on this computer. A message stored without it is reported
   as not stored offline and its server copy is kept; open it once (or use full

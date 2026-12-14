@@ -139,6 +139,24 @@ describe('Exchange shared and delegated mailboxes', () => {
     expect(() => service.planAction({ accountId: ACCOUNT, threadIds: [teamThread.id], action: 'move', labelId: 'INBOX' })).not.toThrow()
   })
 
+  it('sends a message-level action for only the named messages of a shared conversation', async () => {
+    const { server, database, service, threads, labelFor } = await setup()
+    server.addMailbox(SHARED, { access: 'write' })
+    const inbox = server.mailboxFolder(SHARED, 'inbox').id
+    const first = server.addMessage(inbox, { subject: 'Duplicate A' })
+    const second = server.addMessage(inbox, { subject: 'Duplicate B' })
+    const team = await service.attach({ accountId: ACCOUNT, address: SHARED, kind: 'shared' })
+    await service.sync(ACCOUNT)
+    const [one, two] = threads(labelFor(team.id, 'Inbox').id)
+    const messages = database.remoteMessagesForThreads(ACCOUNT, [one.id, two.id])
+    const target = messages.find((message) => message.remoteUid === first.id)!
+    // One queued row covering both conversations but naming a single message, as duplicate cleanup queues it.
+    const row = { id: 'op-1', account_id: ACCOUNT, owner_id: team.id, kind: 'trash', thread_ids_json: JSON.stringify([one.id, two.id]), message_ids_json: JSON.stringify([target.id]) }
+    await expect(service.runOperation(row)).resolves.toEqual({ status: 'succeeded' })
+    expect(server.items.has(first.id)).toBe(false)
+    expect(server.items.get(second.id)?.folderId).toBe(inbox)
+  })
+
   it('downgrades a folder to read-only when Exchange refuses a write after permissions changed', async () => {
     const { server, service, threads, labelFor, act } = await setup()
     server.addMailbox(SHARED, { access: 'write' })
@@ -362,5 +380,163 @@ describe('Exchange delegate management', () => {
     expect((await service.setMeetingDelivery(ACCOUNT, 'DelegatesOnly')).deliverMeetingRequests).toBe('DelegatesOnly')
     expect((await service.removeDelegate(ACCOUNT, 'bob@contoso.test')).delegates).toEqual([])
     await expect(service.removeDelegate(ACCOUNT, 'bob@contoso.test')).rejects.toThrow(/does not know that address as a delegate/)
+  })
+})
+
+describe('Exchange folder management in other mailboxes and public folders', () => {
+  const folderNames = (service: MailboxOwnerService, ownerId: string) => service.list(ACCOUNT).find((owner) => owner.id === ownerId)!.folders.filter((folder) => folder.kind === 'mail').map((folder) => folder.name)
+  const folderOf = (service: MailboxOwnerService, ownerId: string, name: string) => service.list(ACCOUNT).find((owner) => owner.id === ownerId)!.folders.find((folder) => folder.name === name)!
+
+  it('creates, renames, and deletes folders in writable mailboxes, keyed by the owning mailbox', async () => {
+    const { server, database, service, labelFor } = await setup()
+    server.addMailbox(SHARED, { access: 'write' })
+    server.addMailbox(BOSS, { access: 'write' })
+    const team = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Team', kind: 'shared' })
+    const boss = await service.attach({ accountId: ACCOUNT, address: BOSS, displayName: 'Grace', kind: 'delegated' })
+    await service.sync(ACCOUNT)
+
+    // The same name in two mailboxes: two server folders, two labels.
+    await service.createFolder({ accountId: ACCOUNT, ownerId: team.id, name: 'Projects' })
+    await service.createFolder({ accountId: ACCOUNT, ownerId: boss.id, name: 'Projects' })
+    const teamProjects = folderOf(service, team.id, 'Projects')
+    const bossProjects = folderOf(service, boss.id, 'Projects')
+    expect(teamProjects.folderId).not.toBe(bossProjects.folderId)
+    expect(server.folders.get(teamProjects.folderId)).toMatchObject({ mailbox: SHARED, parentId: server.mailboxFolder(SHARED, 'msgfolderroot').id })
+    expect(server.folders.get(bossProjects.folderId)).toMatchObject({ mailbox: BOSS, parentId: server.mailboxFolder(BOSS, 'msgfolderroot').id })
+    expect(labelFor(team.id, 'Projects').id).toBe(`owner:${team.id}:${teamProjects.folderId}`)
+    expect(labelFor(team.id, 'Projects').parentId).toBe(ownerRootLabel(team.id))
+    expect(labelFor(boss.id, 'Projects').id).toBe(`owner:${boss.id}:${bossProjects.folderId}`)
+    // Nothing was created in the account's own mailbox.
+    expect(database.listLabels([ACCOUNT]).filter((label) => label.name === 'Projects' && !label.owner)).toEqual([])
+
+    await service.createFolder({ accountId: ACCOUNT, ownerId: team.id, parentFolderId: teamProjects.folderId, name: '2026' })
+    expect(labelFor(team.id, '2026').parentId).toBe(labelFor(team.id, 'Projects').id)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: boss.id, name: 'projects' })).rejects.toThrow(/already exists/)
+
+    await service.renameFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: teamProjects.folderId, name: 'Clients' })
+    expect(server.folders.get(teamProjects.folderId)?.displayName).toBe('Clients')
+    expect(labelFor(team.id, 'Clients').id).toBe(`owner:${team.id}:${teamProjects.folderId}`)
+    expect(folderNames(service, boss.id)).toContain('Projects')
+    expect(server.folders.get(bossProjects.folderId)?.displayName).toBe('Projects')
+
+    // Owner isolation: a folder id of one mailbox is never accepted for another, and nothing is sent.
+    const before = server.operations().length
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: boss.id, folderId: teamProjects.folderId, name: 'Hijacked' })).rejects.toThrow(/not part of Grace/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: boss.id, folderId: teamProjects.folderId })).rejects.toThrow(/not part of Grace/)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: boss.id, parentFolderId: teamProjects.folderId, name: 'Nested' })).rejects.toThrow(/not part of Grace/)
+    expect(server.operations().length).toBe(before)
+    expect(server.folders.get(teamProjects.folderId)?.displayName).toBe('Clients')
+
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: server.mailboxFolder(SHARED, 'inbox').id, name: 'In' })).rejects.toThrow(/default folder/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: server.mailboxFolder(SHARED, 'inbox').id })).rejects.toThrow(/default folder/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: teamProjects.folderId })).rejects.toThrow(/subfolders first/)
+
+    // A deleted folder moves to the Deleted Items of its own mailbox.
+    const year = folderOf(service, team.id, '2026')
+    await service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: year.folderId })
+    expect(server.folders.get(year.folderId)?.parentId).toBe(server.mailboxFolder(SHARED, 'deleteditems').id)
+    expect(labelFor(team.id, '2026').parentId).toBe(labelFor(team.id, 'Deleted Items').id)
+    expect(server.log.filter((entry) => entry.operation === 'DeleteFolder').at(-1)!.body).toContain('MoveToDeletedItems')
+    expect(folderNames(service, boss.id)).toContain('Projects')
+  })
+
+  it('asks before deleting a folder that still holds messages', async () => {
+    const { server, service, threads, labelFor } = await setup()
+    server.addMailbox(SHARED, { access: 'write' })
+    const old = server.addFolder('Old', 'IPF.Note', server.mailboxFolder(SHARED, 'msgfolderroot').id)
+    server.addMessage(old.id, { subject: 'Keep me' })
+    const team = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Team', kind: 'shared' })
+    await service.sync(ACCOUNT)
+    expect(threads(labelFor(team.id, 'Old').id)).toHaveLength(1)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: old.id })).rejects.toThrow(/contains 1 message/)
+    expect(server.operations()).not.toContain('DeleteFolder')
+    await service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: old.id, confirmNonEmpty: true })
+    expect(server.folders.get(old.id)?.parentId).toBe(server.mailboxFolder(SHARED, 'deleteditems').id)
+  })
+
+  it('refuses folder changes without the right, withdraws a right Exchange refuses, and marks a revoked mailbox', async () => {
+    const { server, service } = await setup()
+    server.addMailbox(BOSS, { access: 'read' })
+    server.addMailbox(SHARED, { access: 'write' })
+    const reports = server.addFolder('Reports', 'IPF.Note', server.mailboxFolder(BOSS, 'msgfolderroot').id)
+    const old = server.addFolder('Old', 'IPF.Note', server.mailboxFolder(SHARED, 'msgfolderroot').id)
+    // Editor on the shared Inbox: items can be changed, subfolders cannot be created.
+    server.mailboxFolder(SHARED, 'inbox').canCreateFolders = false
+    const boss = await service.attach({ accountId: ACCOUNT, address: BOSS, displayName: 'Grace', kind: 'delegated' })
+    const team = await service.attach({ accountId: ACCOUNT, address: SHARED, displayName: 'Team', kind: 'shared' })
+    await service.sync(ACCOUNT)
+
+    // Read-only owner: refused with an explanation before anything is sent.
+    const sent = () => server.operations().filter((operation) => operation === 'CreateFolder' || operation === 'UpdateFolder' || operation === 'DeleteFolder').length
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: boss.id, name: 'Mine' })).rejects.toThrow(/read-only access to Grace/)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: boss.id, parentFolderId: reports.id, name: 'Mine' })).rejects.toThrow(/read-only access to “Reports” in Grace/)
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: boss.id, folderId: reports.id, name: 'Mine' })).rejects.toThrow(/read-only access to “Reports” in Grace/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: boss.id, folderId: reports.id })).rejects.toThrow(/read-only access to “Reports” in Grace/)
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: team.id, parentFolderId: server.mailboxFolder(SHARED, 'inbox').id, name: 'Sub' })).rejects.toThrow(/do not have permission to create folders in “Inbox” in Team/)
+    expect(sent()).toBe(0)
+    expect(server.folders.get(reports.id)?.displayName).toBe('Reports')
+
+    // The permission was lowered after the last sync: Exchange refuses, the mailbox is still readable, the right is withdrawn.
+    server.setMailboxAccess(SHARED, 'read')
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: old.id, name: 'Older' })).rejects.toThrow(/Exchange refused the change: you do not have permission to rename the folder “Old” in Team/)
+    expect(sent()).toBe(1)
+    const summary = service.list(ACCOUNT).find((owner) => owner.id === team.id)!
+    expect(summary.status).not.toBe('access-removed')
+    expect(summary.folders.find((folder) => folder.folderId === old.id)).toMatchObject({ name: 'Old', canModify: false })
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: old.id, name: 'Older' })).rejects.toThrow(/do not have permission to rename/)
+    expect(sent()).toBe(1)
+
+    // Access removed entirely: the refusal marks the mailbox, and later changes are refused locally.
+    server.setMailboxAccess(SHARED, 'none')
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: team.id, folderId: old.id })).rejects.toThrow(/access to Team was removed/i)
+    expect(service.list(ACCOUNT).find((owner) => owner.id === team.id)!.status).toBe('access-removed')
+    const afterRevoke = sent()
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: team.id, name: 'Late' })).rejects.toThrow(/Access to Team was removed/)
+    expect(sent()).toBe(afterRevoke)
+    // The other mailbox is unaffected (partial failure).
+    expect(service.list(ACCOUNT).find((owner) => owner.id === boss.id)!.status).toBe('active')
+  })
+
+  it('creates, renames, and deletes public folders through the routing headers and by their rights', async () => {
+    const { server, database, service } = await setup()
+    server.autodiscover.set(new URL(server.url).host, { publicFolderMailbox: 'pfmailbox1@contoso.test' })
+    const root = server.enablePublicFolders('pfmailbox1@contoso.test')
+    const news = server.addPublicFolder('Announcements')
+    const projects = server.addPublicFolder('Projects', 'IPF.Note', undefined, true)
+    await service.subscribePublicFolder(ACCOUNT, news.id, true)
+    await service.subscribePublicFolder(ACCOUNT, projects.id, true)
+    await service.sync(ACCOUNT, PUBLIC_FOLDERS_OWNER)
+    const publicLabels = () => database.listLabels([ACCOUNT]).filter((label) => label.owner?.id === PUBLIC_FOLDERS_OWNER)
+
+    await service.createFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, parentFolderId: projects.id, name: 'Sprint' })
+    const sprint = [...server.folders.values()].find((folder) => folder.displayName === 'Sprint')!
+    expect(sprint).toMatchObject({ mailbox: 'public', parentId: projects.id })
+    expect(server.log.filter((entry) => entry.operation === 'CreateFolder').at(-1)!.headers['x-publicfoldermailbox']).toBe('pfmailbox1@contoso.test')
+    // The new folder is shown under its parent right away.
+    expect(publicLabels().find((label) => label.name === 'Sprint')?.parentId).toBe(publicLabels().find((label) => label.name === 'Projects')!.id)
+
+    await service.renameFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, folderId: sprint.id, name: 'Sprint 12' })
+    expect(server.folders.get(sprint.id)?.displayName).toBe('Sprint 12')
+    expect(publicLabels().map((label) => label.name)).toContain('Sprint 12')
+
+    // A read-only public folder refuses every folder change before a request is sent.
+    const sent = server.operations().length
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, parentFolderId: news.id, name: 'Nope' })).rejects.toThrow(/read-only access to “Announcements”/)
+    await expect(service.renameFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, folderId: news.id, name: 'Nope' })).rejects.toThrow(/read-only access/)
+    await expect(service.deleteFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, folderId: news.id })).rejects.toThrow(/read-only access/)
+    expect(server.operations().length).toBe(sent)
+
+    // Top level: only the server knows the right on the public folder root.
+    await expect(service.createFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, name: 'General' })).rejects.toThrow(/Exchange refused the change: you do not have permission to create folders at the top level/)
+    root.canWrite = true
+    await service.createFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, name: 'General' })
+    expect([...server.folders.values()].find((folder) => folder.displayName === 'General')).toMatchObject({ mailbox: 'public', parentId: root.id })
+    expect(publicLabels().map((label) => label.name)).toContain('General')
+
+    await service.deleteFolder({ accountId: ACCOUNT, ownerId: PUBLIC_FOLDERS_OWNER, folderId: sprint.id })
+    expect(server.folders.has(sprint.id)).toBe(false)
+    expect(server.log.filter((entry) => entry.operation === 'DeleteFolder').at(-1)!.body).toContain('SoftDelete')
+    expect(publicLabels().map((label) => label.name)).not.toContain('Sprint 12')
+    expect(service.list(ACCOUNT)[0].folders.some((folder) => folder.folderId === sprint.id)).toBe(false)
   })
 })

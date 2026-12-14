@@ -127,6 +127,9 @@ describe('archive policy helpers', () => {
     expect(() => validateMailArchivePolicy({ ...valid, exclude: { ...valid.exclude, starred: 'yes' } })).toThrow(/starred/)
     expect(() => validateMailArchivePolicy({ ...valid, removal: 'delete' }, 'gmail')).toThrow(/Gmail permanent deletion/)
     expect(validateMailArchivePolicy({ ...valid, removal: 'delete' }, 'microsoft').removal).toBe('delete')
+    // POP3 has no Trash, so only permanent deletion is accepted.
+    expect(() => validateMailArchivePolicy(valid, 'pop3')).toThrow(/POP3 servers have no Trash/)
+    expect(validateMailArchivePolicy({ ...valid, removal: 'delete' }, 'pop3').removal).toBe('delete')
   })
 })
 
@@ -203,6 +206,22 @@ describe('automatic archiving', () => {
     instance.reconcile()
     expect(gmail.trashMessages).toHaveBeenCalledTimes(1)
     expect(gmail.trashMessages).toHaveBeenCalledWith(['old'])
+  })
+
+  it('never archives mail of a shared mailbox or public folder', async () => {
+    const { database, destination } = await setup('exchange', [
+      { id: 'own', threadId: 't1', received: daysAgo(400) },
+      { id: 'shared', threadId: 't2', received: daysAgo(400), labels: ['owner:team:inbox'] }
+    ])
+    const { instance } = service(database)
+    const saved = policy(destination, { olderThan: 12, unit: 'months' })
+    expect(database.archive.select(saved, T0).eligible.map((item) => item.messageId)).toEqual(['own'])
+    expect(database.archive.stillEligible(saved, 'shared', daysAgo(365))).toMatch(/shared mailbox/)
+    instance.savePolicy(saved)
+    const job = instance.runNow('acct')
+    await settle(instance, job.id)
+    expect(JSON.parse(String(database.dueOperations()[0].message_ids_json))).toEqual(['own'])
+    expect(labelsOf(database, 't2', 'shared')).toEqual(['owner:team:inbox'])
   })
 
   it('applies folder scope, exclusions and subfolder placement in the preview and the run', async () => {

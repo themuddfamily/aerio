@@ -35,7 +35,7 @@ function FolderChecklist({ labels, selected, onChange, label }: { labels: MailLa
 export default function MailArchivingSection({ account, onToast }: MailArchivingSectionProps) {
   const api = window.aerio.mail.archiving
   const [status, setStatus] = useState<MailArchiveStatus>()
-  const [draft, setDraft] = useState<MailArchivePolicyInput>(() => defaultMailArchivePolicy(account.id))
+  const [draft, setDraft] = useState<MailArchivePolicyInput>(() => defaultMailArchivePolicy(account.id, account.provider))
   const [labels, setLabels] = useState<MailLabel[]>([])
   const [destinations, setDestinations] = useState<MailLabel[]>([])
   const [preview, setPreview] = useState<MailArchivePreview>()
@@ -58,7 +58,8 @@ export default function MailArchivingSection({ account, onToast }: MailArchiving
       setLabels(sourceFolders(accountLabels.filter((label) => label.accountId === account.id)))
       if (next.policy) {
         const { createdAt: _created, updatedAt: _updated, lastRunAt: _lastRun, lastRunStatus: _lastStatus, lastError: _lastError, nextRunAt: _next, ...policy } = next.policy
-        setDraft(policy)
+        // A policy saved before POP3 was limited to permanent deletion shows the only available choice.
+        setDraft(next.trashUnavailable && policy.removal === 'trash' ? { ...policy, removal: 'delete' } : policy)
       }
     } catch (error) {
       setLoadError(message(error, 'Automatic archiving settings could not be loaded'))
@@ -166,10 +167,11 @@ export default function MailArchivingSection({ account, onToast }: MailArchiving
         <label><input type="checkbox" checked={draft.subfolders.mirrorSourcePath} onChange={(event) => updateSubfolders('mirrorSourcePath', event.target.checked)} /> Mirror the original folder path</label>
       </div>
       <label className="field"><span>After the local copy is verified</span><select value={draft.removal} onChange={(event) => update('removal', event.target.value as MailArchivePolicyInput['removal'])}>
-        <option value="trash">Move the server copy to Trash</option>
+        <option value="trash" disabled={Boolean(status.trashUnavailable)}>Move the server copy to Trash</option>
         <option value="delete" disabled={Boolean(status.deleteUnavailable)}>Delete the server copy permanently</option>
       </select></label>
       {status.deleteUnavailable && <small className="mail-archive-note">{status.deleteUnavailable}</small>}
+      {status.trashUnavailable && <small className="mail-archive-note">{status.trashUnavailable}</small>}
     </fieldset>}
     {status && <div className="settings-actions">
       <button className="button ghost" disabled={working} onClick={() => void showPreview()}><Eye size={15} /> {busy === 'preview' ? 'Checking…' : 'Preview'}</button>

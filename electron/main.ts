@@ -119,7 +119,7 @@ import { LinkedCloudStorageService, registerCloudStorage } from './mail/cloud/cl
 import { CloudStorageAccountStore } from './mail/cloud/cloud-storage-accounts'
 import { assertSecureCredentialStorage } from './mail/store/secure-storage'
 import { GoogleProductivityConnector } from './productivity/google-connector'
-import { MicrosoftProductivityConnector } from './productivity/microsoft-connector'
+import { MicrosoftProductivityConnector, type MicrosoftSharedCalendarOptions } from './productivity/microsoft-connector'
 import { InterchangeStore } from './productivity/interchange-store'
 import { registerCalendarContactInterchange } from './productivity/interchange-ipc'
 import { InvitationStore } from './productivity/calendar/invitation-store'
@@ -421,6 +421,14 @@ function requireExchangeService() {
   return exchangeService
 }
 
+// Calendars of attached Microsoft 365 shared mailboxes (E40) are listed by the mail worker's mailbox owners.
+function microsoftSharedCalendars(accountId: string): MicrosoftSharedCalendarOptions {
+  return {
+    calendars: async () => requireMailWorker().request<import('./mail/mailbox-owners/mailbox-owner-worker').OwnerGraphCalendar[]>({ type: 'owners:graph-calendars', payload: { accountId } }),
+    denied: async (refusal) => { await requireMailWorker().request({ type: 'owners:calendar-denied', payload: { accountId, ...refusal } }) }
+  }
+}
+
 async function syncProductivity(accountId: string): Promise<ProductivitySnapshot> {
   if (davService?.hasAccount(accountId)) {
     try { await davService.sync(accountId) } finally { davIpc?.broadcast() }
@@ -447,7 +455,8 @@ async function syncProductivity(accountId: string): Promise<ProductivitySnapshot
       accountId,
       () => requireVault().microsoftAccessToken(accountId),
       requireVault().hasMicrosoftCalendarWriteAccess(accountId),
-      requireVault().hasMicrosoftContactsWriteAccess(accountId)
+      requireVault().hasMicrosoftContactsWriteAccess(accountId),
+      microsoftSharedCalendars(accountId)
     )
   try {
     const previous = store.accountData(accountId)
@@ -507,7 +516,9 @@ function microsoftCalendarConnector(accountId: string) {
   return new MicrosoftProductivityConnector(
     accountId,
     () => requireVault().microsoftAccessToken(accountId),
-    requireVault().hasMicrosoftCalendarWriteAccess(accountId)
+    requireVault().hasMicrosoftCalendarWriteAccess(accountId),
+    false,
+    microsoftSharedCalendars(accountId)
   )
 }
 
@@ -527,6 +538,13 @@ function microsoftContactsConnector(accountId: string) {
     requireVault().hasMicrosoftCalendarWriteAccess(accountId),
     requireVault().hasMicrosoftContactsWriteAccess(accountId)
   )
+}
+
+// A shared mailbox's calendar (E40) is read-only because of its permission or removed access, not a missing consent.
+function readOnlyCalendarMessage(calendar: import('@shared/types/productivity-types').SyncedCalendar) {
+  if (calendar.sharedMailbox?.revoked) return `Access to ${calendar.sharedMailbox.displayName} was removed. Its cached calendar is read-only until you remove the mailbox in account settings.`
+  if (calendar.sharedMailbox) return `You have read-only access to ${calendar.name}. Ask the mailbox owner for permission to edit it.`
+  return 'This calendar cannot be edited until its account is reconnected'
 }
 
 function writableCalendarConnector(calendar: import('@shared/types/productivity-types').SyncedCalendar) {
@@ -550,7 +568,7 @@ async function createProductivityEvent(input: CalendarEvent) {
     exchangeIpc?.broadcast()
     return store.snapshot()
   }
-  if (!calendar.canWrite) throw new Error('This calendar cannot be edited until its account is reconnected')
+  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
   // Zoom and Webex meetings are created before the event and written into it (meeting-coordinator.ts).
   const meetings = requireMeetingHosts().coordinator
   const prepared = await meetings.prepare(calendar, input)
@@ -574,7 +592,7 @@ async function writeProductivitySeries(eventId: string, scope: 'following' | 'se
   if (!current.seriesId) throw new Error('This event is not part of a repeating series')
   const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
   if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error('This calendar cannot be edited until its account is reconnected')
+  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
   if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before editing')
   if (calendar.provider === 'exchange') {
     await requireExchangeService().writeSeries(current, scope, input)
@@ -609,7 +627,7 @@ async function updateProductivityEvent(input: CalendarEvent, scope?: RecurrenceE
   if (input.calendarId !== current.calendarId) throw new Error('Moving an existing event to another calendar is not supported yet')
   const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
   if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error('This calendar cannot be edited until its account is reconnected')
+  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
   if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before editing')
   if (calendar.provider === 'dav') {
     await requireDavService().updateEvent(current, input)
@@ -651,7 +669,7 @@ async function deleteProductivityEvent(eventId: string, scope?: RecurrenceEditSc
   if (current.readOnly) throw new Error('This event cannot be deleted')
   const calendar = snapshot.calendars.find((item) => item.id === current.calendarId)
   if (!calendar) throw new Error('That calendar is no longer available')
-  if (!calendar.canWrite) throw new Error('This calendar cannot be edited until its account is reconnected')
+  if (!calendar.canWrite) throw new Error(readOnlyCalendarMessage(calendar))
   if (current.provider !== calendar.provider || current.accountId !== calendar.accountId) throw new Error('The event’s calendar connection changed; synchronize before deleting')
   if (calendar.provider === 'dav') {
     await requireDavService().deleteEvent(current)
@@ -2472,6 +2490,8 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     worker: requireMailWorker,
     isLocked: () => appLockStatus().locked,
     productivityChanged: (accountId) => {
+      // Microsoft 365: shared calendars are part of the Graph Calendar sync.
+      if (accountProviders.get(accountId) === 'microsoft') { void syncProductivity(accountId).then(() => broadcastProductivity()).catch(() => undefined); return }
       if (!exchangeService?.hasAccount(accountId)) return
       void exchangeService.sync(accountId).catch(() => undefined).then(() => exchangeIpc?.broadcast()).catch(() => undefined)
     }

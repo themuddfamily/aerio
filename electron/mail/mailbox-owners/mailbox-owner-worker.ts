@@ -6,6 +6,8 @@ import {
   PRIMARY_MAILBOX_OWNER,
   PUBLIC_FOLDERS_OWNER,
   type AttachMailboxInput,
+  type CreateOwnerFolderInput,
+  type DeleteOwnerFolderInput,
   type DiscoveredMailbox,
   type HeldMailboxOperation,
   type MailboxDelegation,
@@ -13,6 +15,7 @@ import {
   type MailboxOwnerSummary,
   type MeetingRequestDelivery,
   type PublicFolderNode,
+  type RenameOwnerFolderInput,
   type SaveDelegateInput,
   type UpdateMailboxOwnerInput
 } from '@shared/types/mailbox-owner-types'
@@ -20,14 +23,16 @@ import { isPinMailAction } from '@shared/mail/mail-pins'
 import { addDelegate, delegationErrorMessage, getDelegates, removeDelegate, updateDelegate } from '../../exchange/ews-delegation'
 import { EwsClient, EwsError } from '../../exchange/ews-client'
 import {
-  applyOwnerExchangeAction, browsePublicFolders, discoverExchangeMailboxes, probeExchangeMailbox, publicFolderAccess, publicFolderClient, sendExchangeDelegated,
-  syncExchangeOwner, syncPublicFolders
+  applyOwnerExchangeAction, browsePublicFolders, createOwnerExchangeFolder, deleteOwnerExchangeFolder, discoverExchangeMailboxes, MAILBOX_REVOKED_CODES, probeExchangeMailbox,
+  publicFolderAccess, publicFolderClient, renameOwnerExchangeFolder, sendExchangeDelegated, syncExchangeOwner, syncPublicFolders, type OwnerFolderScope
 } from '../../exchange/ews-shared-mailbox'
 import { EwsAuthError, EwsNetworkError } from '../../exchange/ews-transport'
 import type { ExchangeAccountConfig } from '../../exchange/exchange-config'
 import type { FolderRef } from '../../exchange/ews-xml'
 import type { MailDatabase } from '../store/database'
-import { applyOwnerGraphAction, isGraphDenied, isGraphMissing, probeGraphMailbox, sendGraphDelegated, syncGraphOwner } from './graph-shared-mailbox'
+import {
+  applyOwnerGraphAction, createOwnerGraphFolder, deleteOwnerGraphFolder, isGraphDenied, isGraphMissing, probeGraphMailbox, renameOwnerGraphFolder, sendGraphDelegated, syncGraphOwner
+} from './graph-shared-mailbox'
 import type { MicrosoftGraphClient } from '../providers/microsoft-client'
 import { MicrosoftGraphError } from '../providers/microsoft-client'
 import { accessRemovedMessage, MailboxAccessRemovedError, ownerLabels, type StoredOwnerMessage } from './mailbox-owner-sync'
@@ -55,6 +60,11 @@ export type MailboxOwnerCommand =
   | { type: 'owners:held'; payload: { accountId?: string } }
   | { type: 'owners:resolve-held'; payload: { operationId: string; decision: 'retry' | 'discard' } }
   | { type: 'owners:productivity-folders'; payload: { accountId: string } }
+  | { type: 'owners:folder-create'; payload: CreateOwnerFolderInput }
+  | { type: 'owners:folder-rename'; payload: RenameOwnerFolderInput }
+  | { type: 'owners:folder-delete'; payload: DeleteOwnerFolderInput }
+  | { type: 'owners:graph-calendars'; payload: { accountId: string } }
+  | { type: 'owners:calendar-denied'; payload: { accountId: string; ownerId: string; calendarId: string; detail?: string } }
 
 /** A calendar or contacts folder of another owner for the Exchange Calendar/Contacts service. */
 export interface OwnerProductivityFolder {
@@ -65,7 +75,20 @@ export interface OwnerProductivityFolder {
   readOnly?: boolean
 }
 
-export type MailboxOwnerResult = MailboxOwnerSummary | MailboxOwnerSummary[] | MailboxDiscoveryResult | PublicFolderNode[] | MailboxDelegation | HeldMailboxOperation[] | OwnerProductivityFolder[] | undefined
+/** A calendar of an attached Microsoft 365 shared mailbox for the Graph Calendar connector. */
+export interface OwnerGraphCalendar {
+  ownerId: string
+  /** The shared mailbox; its events are read and written under /users/{address}. */
+  address: string
+  ownerName: string
+  calendarId: string
+  name: string
+  readOnly: boolean
+  /** Access to the mailbox was removed: the cached copy stays, read-only, and is not synchronized. */
+  revoked: boolean
+}
+
+export type MailboxOwnerResult = MailboxOwnerSummary | MailboxOwnerSummary[] | MailboxDiscoveryResult | PublicFolderNode[] | MailboxDelegation | HeldMailboxOperation[] | OwnerProductivityFolder[] | OwnerGraphCalendar[] | undefined
 
 export const isMailboxOwnerCommand = (command: { type: string }): command is MailboxOwnerCommand => command.type.startsWith('owners:')
 
@@ -368,6 +391,243 @@ export class MailboxOwnerService {
     return result
   }
 
+  /**
+   * Calendars of attached Microsoft 365 shared mailboxes for the Graph Calendar connector. A mailbox
+   * whose access was removed is still listed (`revoked`), so its cached calendar stays visible and
+   * read-only until the mailbox is removed, like its cached mail.
+   */
+  graphCalendars(accountId: string): OwnerGraphCalendar[] {
+    const account = this.db.getAccount(accountId)
+    if (account?.provider !== 'microsoft') return []
+    const result: OwnerGraphCalendar[] = []
+    for (const owner of this.owners.list(accountId)) {
+      for (const folder of this.owners.folders(accountId, owner.id)) {
+        if (folder.kind !== 'calendar' || folder.access === 'none') continue
+        result.push({
+          ownerId: owner.id, address: owner.address, ownerName: owner.displayName, calendarId: folder.folderId, name: `${owner.displayName} – ${folder.name}`,
+          readOnly: folder.access !== 'write', revoked: owner.status === 'access-removed'
+        })
+      }
+    }
+    return result
+  }
+
+  /** Graph refused a change to a shared calendar: the mailbox is gone (access removed) or the calendar became read-only. */
+  async calendarDenied(accountId: string, ownerId: string, calendarId: string, detail?: string) {
+    const owner = this.owners.get(accountId, ownerId)
+    if (!owner || owner.status === 'access-removed') return
+    const folders = this.owners.folders(accountId, ownerId)
+    try {
+      await this.checkMailbox(owner, folders)
+    } catch (error) {
+      if (error instanceof MailboxAccessRemovedError) { this.revoke(owner, error.message); return }
+      throw error
+    }
+    const calendar = folders.find((folder) => folder.folderId === calendarId && folder.kind === 'calendar')
+    if (!calendar) return
+    this.owners.setFolderAccess(accountId, ownerId, calendarId, 'read', `Microsoft 365 refused a change: you have read-only access to this calendar in ${owner.displayName}.${detail ? ` (${detail})` : ''}`)
+    this.changed(accountId)
+  }
+
+  // --- Folder management in other mailboxes ---------------------------------------------------------
+
+  private serverName(owner: StoredMailboxOwner) { return owner.provider === 'exchange' ? 'Exchange' : 'Microsoft 365' }
+
+  private folderScope(owner: StoredMailboxOwner): OwnerFolderScope {
+    return owner.kind === 'public-folders' ? { kind: 'public' } : { kind: 'mailbox', address: owner.address }
+  }
+
+  private async folderClient(owner: StoredMailboxOwner) {
+    return owner.kind === 'public-folders' ? this.publicClient(owner) : this.deps.exchangeClient(owner.accountId)
+  }
+
+  /** A mail folder of exactly this owner; a folder id of another mailbox is never accepted. */
+  private managedFolder(owner: StoredMailboxOwner, folderId: string) {
+    const folder = this.owners.folders(owner.accountId, owner.id).find((item) => item.folderId === folderId)
+    if (!folder || (owner.kind === 'public-folders' && !folder.subscribed)) throw new Error(`That folder is not part of ${owner.displayName}. Synchronize the mailbox and try again.`)
+    if (folder.kind !== 'mail') throw new Error('Only mail folders can be created, renamed, or deleted from Aerio')
+    return folder
+  }
+
+  private manageableOwner(accountId: string, ownerId: string) {
+    this.account(accountId)
+    const owner = this.requireOwner(accountId, ownerId)
+    if (owner.status === 'access-removed') throw new Error(`Access to ${owner.displayName} was removed. Its folders cannot be changed until access is restored.`)
+    return owner
+  }
+
+  /**
+   * A folder operation failed on the server. A refusal is checked against the mailbox: when the
+   * mailbox is gone, access was removed; otherwise the right is withdrawn locally (Graph, which
+   * reports no rights: the folder becomes read-only, as for a refused message change).
+   */
+  private async folderOperationFailed(owner: StoredMailboxOwner, folder: StoredOwnerFolder | undefined, action: 'create' | 'rename' | 'delete', name: string, error: unknown): Promise<never> {
+    const ews = error instanceof EwsError ? error.code : undefined
+    const graph = error instanceof MicrosoftGraphError ? error : undefined
+    if (isTransient(error) && !isGraphDenied(error)) throw error
+    if (ews === 'ErrorFolderExists' || graph?.status === 409 || graph?.code === 'ErrorFolderExists') throw new Error(`A folder named “${name}” already exists there. Choose another name.`)
+    const denied = (ews !== undefined && MAILBOX_REVOKED_CODES.has(ews)) || isGraphDenied(error)
+    const missing = ews === 'ErrorFolderNotFound' || ews === 'ErrorParentFolderNotFound' || ews === 'ErrorItemNotFound' || isGraphMissing(error)
+    if (!denied && !missing) throw error
+    const folders = this.owners.folders(owner.accountId, owner.id)
+    try {
+      await this.checkMailbox(owner, folders)
+    } catch (check) {
+      if (check instanceof MailboxAccessRemovedError) { this.revoke(owner, check.message); throw new Error(check.message) }
+      throw check
+    }
+    if (missing) {
+      void this.syncOwner(owner.accountId, owner.id, true).catch(() => undefined)
+      throw new Error(`That folder no longer exists in ${owner.displayName}. The mailbox is being synchronized again.`)
+    }
+    const where = folder ? `${action === 'create' ? 'in ' : ''}“${folder.name}” in ${owner.displayName}` : `at the top level of ${owner.displayName}`
+    const message = `${this.serverName(owner)} refused the change: you do not have permission to ${action === 'create' ? 'create folders' : `${action} the folder`} ${where}. (${errorText(error)})`
+    if (folder) {
+      if (owner.provider === 'microsoft') this.owners.setFolderAccess(owner.accountId, owner.id, folder.folderId, 'read', message)
+      else this.owners.saveFolder(owner.accountId, owner.id, { ...folder, ...(action === 'create' ? { canCreateFolders: false } : action === 'rename' ? { canModify: false } : { canDelete: false }) })
+      this.changed(owner.accountId)
+    }
+    throw new Error(message)
+  }
+
+  /** Reads the owner's folder list again after a folder change, so the sidebar and rights match the server. */
+  private async refreshOwnerFolders(owner: StoredMailboxOwner) {
+    const account = this.account(owner.accountId)
+    const previous = this.owners.folders(owner.accountId, owner.id)
+    let folders
+    try {
+      folders = await this.probe(account, owner.id, owner.address, owner.displayName, previous)
+    } catch (error) {
+      if (error instanceof MailboxAccessRemovedError) this.revoke(owner, error.message)
+      // The change itself succeeded; the next synchronization lists the folders.
+      return
+    }
+    this.owners.replaceFolders(owner.accountId, owner.id, folders)
+    this.owners.replaceLabels(owner.accountId, owner.id, ownerLabels(owner, folders))
+    const current = new Set(folders.map((folder) => folder.labelId).filter(Boolean))
+    for (const folder of previous) if (folder.labelId && !current.has(folder.labelId)) this.db.reconcileRemoteFolder(owner.accountId, folder.labelId, new Set())
+  }
+
+  /**
+   * Creates a mail folder in another mailbox or under a public folder. The parent must belong to the
+   * same owner and allow subfolders (Exchange CreateHierarchy; Graph: a folder that is not read-only).
+   */
+  async createFolder(input: CreateOwnerFolderInput): Promise<MailboxOwnerSummary> {
+    const account = this.account(input.accountId)
+    const name = input.name.trim()
+    if (!name) throw new Error('Enter a folder name')
+    const isPublic = input.ownerId === PUBLIC_FOLDERS_OWNER
+    if (isPublic && account.provider !== 'exchange') throw new Error('Public folders are available for Exchange Server accounts')
+    // A top-level public folder can be created before any public folder is subscribed.
+    let owner = isPublic && !input.parentFolderId ? this.owners.get(input.accountId, PUBLIC_FOLDERS_OWNER) : this.manageableOwner(input.accountId, input.ownerId)
+    if (owner?.status === 'access-removed') owner = this.manageableOwner(input.accountId, input.ownerId)
+    const parent = owner && input.parentFolderId ? this.managedFolder(owner, input.parentFolderId) : undefined
+    if (owner && parent) {
+      if (parent.access === 'none' || (parent.canCreateFolders === undefined ? parent.access !== 'write' : !parent.canCreateFolders)) {
+        throw new Error(parent.access === 'write'
+          ? `You do not have permission to create folders in “${parent.name}” in ${owner.displayName}. Ask the mailbox owner for a permission level that allows subfolders (Owner, Publishing Editor, or Publishing Author).`
+          : `You have read-only access to “${parent.name}” in ${owner.displayName}, so folders cannot be created there.`)
+      }
+    } else if (owner && owner.kind !== 'public-folders' && this.owners.summary(owner).access !== 'write') {
+      throw new Error(`You have read-only access to ${owner.displayName}, so folders cannot be created in it.`)
+    }
+    let folderId: string
+    try {
+      if (isPublic) {
+        const mailbox = owner?.address ?? await this.publicFolderMailbox(input.accountId)
+        folderId = await createOwnerExchangeFolder(publicFolderClient(await this.deps.exchangeClient(input.accountId), mailbox), { kind: 'public' }, name, parent?.folderId)
+      } else if (owner!.provider === 'exchange') {
+        folderId = await createOwnerExchangeFolder(await this.folderClient(owner!), this.folderScope(owner!), name, parent?.folderId)
+      } else {
+        folderId = await createOwnerGraphFolder(this.deps.microsoftClient(input.accountId, owner!.address), name, parent?.folderId)
+      }
+    } catch (error) {
+      if (owner) return this.folderOperationFailed(owner, parent, 'create', name, error)
+      if (error instanceof EwsError && error.code === 'ErrorFolderExists') throw new Error(`A folder named “${name}” already exists there. Choose another name.`)
+      if (error instanceof EwsError && MAILBOX_REVOKED_CODES.has(error.code)) throw new Error(`Exchange refused the change: you do not have permission to create top-level public folders. (${errorText(error)})`)
+      throw error
+    }
+    if (isPublic) {
+      // The new public folder is shown (subscribed) right away.
+      await this.subscribePublicFolder(input.accountId, folderId, true)
+      if (parent) {
+        const created = this.owners.folders(input.accountId, PUBLIC_FOLDERS_OWNER).find((folder) => folder.folderId === folderId)
+        if (created && created.parentFolderId !== parent.folderId) {
+          this.owners.saveFolder(input.accountId, PUBLIC_FOLDERS_OWNER, { ...created, parentFolderId: parent.folderId })
+          this.owners.replaceLabels(input.accountId, PUBLIC_FOLDERS_OWNER, ownerLabels(this.requireOwner(input.accountId, PUBLIC_FOLDERS_OWNER), this.owners.folders(input.accountId, PUBLIC_FOLDERS_OWNER)))
+          this.changed(input.accountId)
+        }
+      }
+      return this.owners.summary(this.requireOwner(input.accountId, PUBLIC_FOLDERS_OWNER))
+    }
+    await this.refreshOwnerFolders(owner!)
+    this.changed(input.accountId)
+    return this.owners.summary(this.requireOwner(input.accountId, owner!.id))
+  }
+
+  async renameFolder(input: RenameOwnerFolderInput): Promise<MailboxOwnerSummary> {
+    const owner = this.manageableOwner(input.accountId, input.ownerId)
+    const folder = this.managedFolder(owner, input.folderId)
+    const name = input.name.trim()
+    if (!name) throw new Error('Enter a folder name')
+    if (folder.distinguished) throw new Error(`“${folder.name}” is a default folder of ${owner.displayName} and cannot be renamed`)
+    if (folder.access !== 'write' && !folder.canModify) throw new Error(`You have read-only access to “${folder.name}” in ${owner.displayName}, so it cannot be renamed.`)
+    if (!folder.canModify) throw new Error(`You do not have permission to rename “${folder.name}” in ${owner.displayName}.`)
+    if (name === folder.name) return this.owners.summary(owner)
+    try {
+      if (owner.provider === 'exchange') await renameOwnerExchangeFolder(await this.folderClient(owner), folder.folderId, name)
+      else await renameOwnerGraphFolder(this.deps.microsoftClient(input.accountId, owner.address), folder.folderId, name)
+    } catch (error) {
+      return this.folderOperationFailed(owner, folder, 'rename', name, error)
+    }
+    if (owner.kind === 'public-folders') {
+      this.owners.saveFolder(input.accountId, owner.id, { ...folder, name })
+      this.owners.replaceLabels(input.accountId, owner.id, ownerLabels(owner, this.owners.folders(input.accountId, owner.id)))
+    } else await this.refreshOwnerFolders(owner)
+    this.changed(input.accountId)
+    return this.owners.summary(this.requireOwner(input.accountId, owner.id))
+  }
+
+  /**
+   * Deletes a mail folder with its messages. In a mailbox it moves to that mailbox's Deleted Items
+   * (it then appears there); a public folder is removed. Returns undefined when the last subscribed
+   * public folder was deleted and Public Folders left the sidebar.
+   */
+  async deleteFolder(input: DeleteOwnerFolderInput): Promise<MailboxOwnerSummary | undefined> {
+    const owner = this.manageableOwner(input.accountId, input.ownerId)
+    const folder = this.managedFolder(owner, input.folderId)
+    const all = this.owners.folders(input.accountId, owner.id)
+    if (folder.distinguished) throw new Error(`“${folder.name}” is a default folder of ${owner.displayName} and cannot be deleted`)
+    if (folder.access !== 'write' && !folder.canDelete) throw new Error(`You have read-only access to “${folder.name}” in ${owner.displayName}, so it cannot be deleted.`)
+    if (!folder.canDelete) throw new Error(`You do not have permission to delete “${folder.name}” in ${owner.displayName}.`)
+    if (all.some((item) => item.parentFolderId === folder.folderId && (owner.kind !== 'public-folders' || item.subscribed))) throw new Error('Delete this folder’s subfolders first')
+    if (folder.labelId) {
+      const pending = this.db.pendingOperationsForLabel(input.accountId, folder.labelId)
+      if (pending) throw new Error(`${pending} pending mail change${pending === 1 ? ' still uses' : 's still use'} this folder. Wait for ${pending === 1 ? 'it' : 'them'} to finish, then try again.`)
+      const messages = this.db.folderUsage(input.accountId, folder.labelId).messages
+      if (messages > 0 && !input.confirmNonEmpty) throw new Error(`“${folder.name}” contains ${messages} message${messages === 1 ? '' : 's'}. Confirm that the folder and its messages should be deleted.`)
+    }
+    try {
+      if (owner.provider === 'exchange') await deleteOwnerExchangeFolder(await this.folderClient(owner), this.folderScope(owner), folder.folderId)
+      else await deleteOwnerGraphFolder(this.deps.microsoftClient(input.accountId, owner.address), folder.folderId)
+    } catch (error) {
+      return this.folderOperationFailed(owner, folder, 'delete', folder.name, error)
+    }
+    if (owner.kind === 'public-folders') {
+      if (folder.labelId) this.db.reconcileRemoteFolder(input.accountId, folder.labelId, new Set())
+      const remaining = all.filter((item) => item.folderId !== folder.folderId)
+      if (!remaining.some((item) => item.subscribed)) {
+        this.owners.purge(input.accountId, owner.id)
+        this.changed(input.accountId)
+        return undefined
+      }
+      this.owners.replaceFolders(input.accountId, owner.id, remaining)
+      this.owners.replaceLabels(input.accountId, owner.id, ownerLabels(owner, this.owners.folders(input.accountId, owner.id)))
+    } else await this.refreshOwnerFolders(owner)
+    this.changed(input.accountId)
+    return this.owners.summary(this.requireOwner(input.accountId, owner.id))
+  }
+
   // --- Delegation (Exchange) ----------------------------------------------------------------------
 
   async delegates(accountId: string): Promise<MailboxDelegation> {
@@ -531,7 +791,11 @@ export class MailboxOwnerService {
     } catch (error) {
       return fail(errorText(error))
     }
-    const remote = this.db.remoteMessagesForThreads(accountId, threadIds).flatMap((message) => message.remoteUid ? [message.remoteUid] : [])
+    // Message-level actions (duplicate cleanup) name their messages; the rest of the conversation stays put.
+    const messageIds = row.message_ids_json ? new Set(JSON.parse(String(row.message_ids_json)) as string[]) : undefined
+    const remote = this.db.remoteMessagesForThreads(accountId, threadIds)
+      .filter((message) => !messageIds || messageIds.has(message.id))
+      .flatMap((message) => message.remoteUid ? [message.remoteUid] : [])
     const effectiveKind: MailActionKind = destination ? 'move' : kind
     try {
       if (owner.provider === 'exchange') {
@@ -551,16 +815,21 @@ export class MailboxOwnerService {
     }
   }
 
+  /** Throws MailboxAccessRemovedError when no folder of the owner is readable any more. */
+  private async checkMailbox(owner: StoredMailboxOwner, folders: StoredOwnerFolder[]) {
+    const account = this.account(owner.accountId)
+    if (owner.kind === 'public-folders') {
+      const client = await this.publicClient(owner)
+      const subscribed = folders.filter((folder) => folder.subscribed)
+      const results = subscribed.length ? await client.getFolders(subscribed.map((folder) => ({ id: folder.folderId, distinguished: false }))) : []
+      if (results.length && results.every((result) => result instanceof EwsError)) throw new MailboxAccessRemovedError(accessRemovedMessage(owner.displayName, 'ErrorAccessDenied'), 'ErrorAccessDenied')
+    } else await this.probe(account, owner.id, owner.address, owner.displayName, folders)
+  }
+
   /** A refused write: either the whole mailbox is gone (hold) or the folder became read-only (fail). */
   private async writeDenied(owner: StoredMailboxOwner, operationId: string, threadIds: string[], folders: StoredOwnerFolder[], detail: string): Promise<OwnerOperationOutcome> {
-    const account = this.account(owner.accountId)
     try {
-      if (owner.kind === 'public-folders') {
-        const client = await this.publicClient(owner)
-        const subscribed = folders.filter((folder) => folder.subscribed)
-        const results = subscribed.length ? await client.getFolders(subscribed.map((folder) => ({ id: folder.folderId, distinguished: false }))) : []
-        if (results.length && results.every((result) => result instanceof EwsError)) throw new MailboxAccessRemovedError(accessRemovedMessage(owner.displayName, 'ErrorAccessDenied'), 'ErrorAccessDenied')
-      } else await this.probe(account, owner.id, owner.address, owner.displayName, folders)
+      await this.checkMailbox(owner, folders)
     } catch (error) {
       if (error instanceof MailboxAccessRemovedError) {
         this.revoke(owner, error.message)
@@ -618,6 +887,11 @@ export class MailboxOwnerService {
       case 'owners:held': return this.owners.held(command.payload.accountId)
       case 'owners:resolve-held': return this.resolveHeld(command.payload.operationId, command.payload.decision)
       case 'owners:productivity-folders': return this.productivityFolders(command.payload.accountId)
+      case 'owners:folder-create': return this.createFolder(command.payload)
+      case 'owners:folder-rename': return this.renameFolder(command.payload)
+      case 'owners:folder-delete': return this.deleteFolder(command.payload)
+      case 'owners:graph-calendars': return this.graphCalendars(command.payload.accountId)
+      case 'owners:calendar-denied': await this.calendarDenied(command.payload.accountId, command.payload.ownerId, command.payload.calendarId, command.payload.detail); return undefined
     }
   }
 }

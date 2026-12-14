@@ -43,7 +43,8 @@ const toAccess = (ownerId: string, folder: EwsFolder, distinguished?: string, pa
     access: accessFromRights(rights),
     canCreate: Boolean(folder.canCreateContents),
     canModify: Boolean(folder.canModify),
-    canDelete: Boolean(folder.canDelete)
+    canDelete: Boolean(folder.canDelete),
+    ...(folder.canCreateHierarchy !== undefined ? { canCreateFolders: folder.canCreateHierarchy } : {})
   }
 }
 
@@ -333,6 +334,32 @@ export async function sendExchangeDelegated(client: Pick<EwsClient, 'createItems
     if (error instanceof EwsError && SEND_DENIED_CODES.has(error.code)) throw new SenderIdentityError(deniedMessage(input, `${error.code}: ${error.message}`))
     throw error
   }
+}
+
+// --- Folder management ---------------------------------------------------------------------------------
+
+/** Where a folder operation runs: another mailbox (by address) or the public folder tree (routed client). */
+export type OwnerFolderScope = { kind: 'mailbox'; address: string } | { kind: 'public' }
+
+type FolderClient = Pick<EwsClient, 'createFolder' | 'renameFolder' | 'deleteFolder'>
+
+/** CreateFolder under a folder of the owner, or at the top level (the mailbox's msgfolderroot / publicfoldersroot). */
+export async function createOwnerExchangeFolder(client: FolderClient, scope: OwnerFolderScope, name: string, parentFolderId?: string) {
+  const parent: FolderRef = parentFolderId ? { id: parentFolderId, distinguished: false }
+    : scope.kind === 'public' ? { id: 'publicfoldersroot' } : { id: 'msgfolderroot', mailbox: scope.address }
+  return (await client.createFolder(parent, name)).id
+}
+
+export async function renameOwnerExchangeFolder(client: FolderClient, folderId: string, name: string) {
+  await client.renameFolder({ id: folderId, distinguished: false }, name)
+}
+
+/**
+ * Deletes a folder with its contents. In a mailbox it moves to that mailbox's Deleted Items, as in
+ * Outlook. Public folders have no Deleted Items, so they are soft-deleted (recoverable on the server).
+ */
+export async function deleteOwnerExchangeFolder(client: FolderClient, scope: OwnerFolderScope, folderId: string) {
+  await client.deleteFolder({ id: folderId, distinguished: false }, scope.kind === 'public' ? 'SoftDelete' : 'MoveToDeletedItems')
 }
 
 // --- Discovery ------------------------------------------------------------------------------------------

@@ -27,6 +27,8 @@ interface GraphCalendar {
 }
 interface GraphEvent extends GraphOnlineMeetingFields {
   id: string
+  changeKey?: string
+  '@odata.etag'?: string
   '@removed'?: { reason?: string }
   subject?: string
   bodyPreview?: string
@@ -141,6 +143,30 @@ function allDayDate(value: string, zone: string | undefined) {
   return isoDay(wallParts(utc(value)!, zone).day)
 }
 
+/** A calendar of an attached shared mailbox (E40), as listed by the mail worker's mailbox owners. */
+export interface MicrosoftSharedCalendarSource {
+  ownerId: string
+  address: string
+  ownerName: string
+  calendarId: string
+  name: string
+  readOnly: boolean
+  /** Access to the mailbox was removed: keep the cached copy read-only and do not contact Graph. */
+  revoked: boolean
+}
+
+export interface MicrosoftSharedCalendarOptions {
+  calendars(): Promise<MicrosoftSharedCalendarSource[]>
+  /** Graph answered 403 to a change in a shared calendar. */
+  denied?(refusal: { ownerId: string; calendarId: string; detail: string }): void | Promise<void>
+}
+
+const SHARED_COLORS = ['#2f6fb5', '#1f8a70', '#b5562f', '#7457c0', '#a8457a', '#57793a']
+const sharedCalendarId = (accountId: string, ownerId: string, calendarId: string) => `${accountId}:microsoft-calendar:${ownerId}:${calendarId}`
+/** Event ids include the owning mailbox for shared calendars, so two mailboxes can never collide. */
+const eventScope = (calendar: SyncedCalendar) => calendar.sharedMailbox ? `${calendar.sharedMailbox.ownerId}:${calendar.remoteId}` : calendar.remoteId
+const graphRoot = (calendar?: SyncedCalendar) => `https://graph.microsoft.com/v1.0/${calendar?.sharedMailbox ? `users/${encodeURIComponent(calendar.sharedMailbox.address)}` : 'me'}`
+
 export function mapMicrosoftEvent(accountId: string, calendar: SyncedCalendar, event: GraphEvent): SyncedCalendarEvent | undefined {
   const start = utc(event.start?.dateTime)
   const end = utc(event.end?.dateTime)
@@ -154,7 +180,7 @@ export function mapMicrosoftEvent(accountId: string, calendar: SyncedCalendar, e
   const icalUid = event.uid ?? event.iCalUId
   const conference = mapGraphConference(event)
   return withAttendees({
-    id: `${accountId}:microsoft-event:${calendar.remoteId}:${event.id}`,
+    id: `${accountId}:microsoft-event:${eventScope(calendar)}:${event.id}`,
     remoteId: event.id,
     accountId,
     provider: 'microsoft',
@@ -177,7 +203,8 @@ export function mapMicrosoftEvent(accountId: string, calendar: SyncedCalendar, e
     ...(event.seriesMasterId && event.originalStart ? { originalStart: event.isAllDay ? allDayDate(event.originalStart, zone) : new Date(utc(event.originalStart)!).toISOString() } : {}),
     ...(organizer ? { organizer } : {}),
     ...(icalUid ? { icalUid } : {}),
-    ...(conference ? { conference } : {})
+    ...(conference ? { conference } : {}),
+    ...(calendar.sharedMailbox && event.changeKey ? { revision: event.changeKey } : {})
   } satisfies SyncedCalendarEvent, details)
 }
 
@@ -207,6 +234,14 @@ export function mapMicrosoftContact(accountId: string, contact: GraphContact, re
   }
 }
 
+/** An event of a shared calendar changed on the server since it was cached. */
+export class SharedCalendarConflictError extends Error {
+  constructor(calendar: SyncedCalendar) {
+    super(`This event changed in ${calendar.sharedMailbox?.displayName ?? 'the shared mailbox'} since Aerio last synchronized it. Synchronize Calendar, then make your change again.`)
+    this.name = 'SharedCalendarConflictError'
+  }
+}
+
 export class MicrosoftProductivityConnector implements ProductivityConnector {
   readonly provider = 'microsoft' as const
 
@@ -214,7 +249,8 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
     private readonly accountId: string,
     private readonly token: () => Promise<string>,
     private readonly calendarWriteAuthorized = false,
-    private readonly contactsWriteAuthorized = false
+    private readonly contactsWriteAuthorized = false,
+    private readonly shared?: MicrosoftSharedCalendarOptions
   ) {}
 
   async sync(
@@ -243,19 +279,79 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
       events.push(...synced.items)
       if (synced.checkpoint) nextCheckpoints[key] = synced.checkpoint
     }
+    await this.syncSharedCalendars(previous, checkpoints, from, to, calendars, events, nextCheckpoints)
     const contactSync = await this.syncContacts(previous.contacts, checkpoints.contacts)
     if (contactSync.checkpoint) nextCheckpoints.contacts = contactSync.checkpoint
     return { calendars, events, contacts: contactSync.items, checkpoints: nextCheckpoints }
   }
 
+  /**
+   * Calendars of attached shared mailboxes (E40), after the account's own. One calendar's failure never
+   * stops the others or the account's own data:
+   *   - a mailbox whose access was removed keeps its cached calendar, read-only, without a request;
+   *   - 403/404 for one calendar keeps its cached copy read-only until the mailbox owners are checked again;
+   *   - any other failure leaves the cached copy and its checkpoint as they were.
+   */
+  private async syncSharedCalendars(
+    previous: ProviderProductivityData, checkpoints: Record<string, string>, from: Date, to: Date,
+    calendars: SyncedCalendar[], events: SyncedCalendarEvent[], nextCheckpoints: Record<string, string>
+  ) {
+    if (!this.shared) return
+    const eventsOf = (calendarId: string) => previous.events.filter((event) => event.calendarId === calendarId)
+    let sources: MicrosoftSharedCalendarSource[]
+    try {
+      sources = await this.shared.calendars()
+    } catch {
+      // The list of attached mailboxes is unavailable: keep what is cached.
+      for (const calendar of previous.calendars.filter((item) => item.sharedMailbox)) {
+        calendars.push(calendar)
+        events.push(...eventsOf(calendar.id))
+        const key = `events:${eventScope(calendar)}`
+        if (checkpoints[key]) nextCheckpoints[key] = checkpoints[key]
+      }
+      return
+    }
+    for (const [index, source] of sources.entries()) {
+      const id = sharedCalendarId(this.accountId, source.ownerId, source.calendarId)
+      if (calendars.some((calendar) => calendar.id === id)) continue
+      const cached = previous.calendars.find((calendar) => calendar.id === id)
+      const calendar: SyncedCalendar = {
+        id, remoteId: source.calendarId, accountId: this.accountId, provider: 'microsoft', name: source.name.trim() || 'Calendar',
+        color: cached?.color ?? SHARED_COLORS[index % SHARED_COLORS.length], primary: false,
+        canWrite: this.calendarWriteAuthorized && !source.readOnly && !source.revoked,
+        sharedMailbox: { ownerId: source.ownerId, address: source.address, displayName: source.ownerName, ...(source.revoked ? { revoked: true } : {}) }
+      }
+      const key = `events:${eventScope(calendar)}`
+      const keepReadOnly = () => {
+        if (!cached) return
+        calendars.push({ ...calendar, canWrite: false })
+        events.push(...eventsOf(id).map((event) => ({ ...event, readOnly: true })))
+      }
+      if (source.revoked) { keepReadOnly(); continue }
+      try {
+        // A changed permission re-reads the calendar, so every cached event gets the new read-only state.
+        const synced = await this.syncEvents(calendar, previous.events, cached && cached.canWrite === calendar.canWrite ? checkpoints[key] : undefined, from, to)
+        calendars.push(calendar)
+        events.push(...synced.items)
+        if (synced.checkpoint) nextCheckpoints[key] = synced.checkpoint
+      } catch (error) {
+        if (error instanceof ProductivityApiError && (error.status === 403 || error.status === 404)) { keepReadOnly(); continue }
+        if (!cached) continue
+        calendars.push({ ...calendar, canWrite: cached.canWrite && calendar.canWrite })
+        events.push(...eventsOf(id))
+        if (checkpoints[key]) nextCheckpoints[key] = checkpoints[key]
+      }
+    }
+  }
+
   private async syncEvents(calendar: SyncedCalendar, previous: SyncedCalendarEvent[], checkpoint: string | undefined, from: Date, to: Date) {
     const run = async (deltaLink?: string) => {
-      const initial = new URL(`https://graph.microsoft.com/v1.0/me/calendars/${encodeURIComponent(calendar.remoteId)}/calendarView/delta`)
+      const initial = new URL(`${graphRoot(calendar)}/calendars/${encodeURIComponent(calendar.remoteId)}/calendarView/delta`)
       initial.search = new URLSearchParams({ startDateTime: from.toISOString(), endDateTime: to.toISOString() }).toString()
       const delta = await this.deltaPages<GraphEvent>(deltaLink ?? initial.toString())
       const current = deltaLink ? new Map(previous.filter((event) => event.calendarId === calendar.id && !isStoredMaster(event)).map((event) => [event.id, event])) : new Map<string, SyncedCalendarEvent>()
       for (const event of delta.items) {
-        const id = `${this.accountId}:microsoft-event:${calendar.remoteId}:${event.id}`
+        const id = `${this.accountId}:microsoft-event:${eventScope(calendar)}:${event.id}`
         const mapped = mapMicrosoftEvent(this.accountId, calendar, event)
         if (mapped) current.set(id, mapped)
         else if (event['@removed'] || event.isCancelled) current.delete(id)
@@ -314,9 +410,9 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
       ...microsoftEventBody(event),
       ...(write.kind === 'create' ? { ...graphTeamsMeeting, transactionId: write.requestId } : {})
     }
-    const remote = await retryingJson<GraphEvent>(this.provider, this.eventsUrl(calendar), this.token, {
+    const remote = await this.guarded(calendar, () => retryingJson<GraphEvent>(this.provider, this.eventsUrl(calendar), this.token, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-    })
+    }))
     return this.mapWrittenEvent(calendar, remote)
   }
 
@@ -326,11 +422,14 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
   async updateEvent(calendar: SyncedCalendar, current: SyncedCalendarEvent, event: CalendarEvent) {
     this.assertWritable(calendar)
     const url = `${this.eventsUrl(calendar)}/${encodeURIComponent(current.remoteId)}`
-    const meeting = await this.meetingPatch(calendar, `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(current.remoteId)}`, event, current.conference)
-    const { body: content, ...fields } = microsoftEventBody(event, { instance: Boolean(current.seriesId) })
-    const notesChanged = (current.description ?? '') !== (event.description ?? '')
-    const remote = await retryingJson<GraphEvent>(this.provider, url, this.token, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...fields, ...(notesChanged ? { body: content } : {}), ...meeting })
+    const remote = await this.guarded(calendar, async () => {
+      const match = await this.revisionHeaders(calendar, current)
+      const meeting = await this.meetingPatch(calendar, this.eventUrl(calendar, current.remoteId), event, current.conference)
+      const { body: content, ...fields } = microsoftEventBody(event, { instance: Boolean(current.seriesId) })
+      const notesChanged = (current.description ?? '') !== (event.description ?? '')
+      return retryingJson<GraphEvent>(this.provider, url, this.token, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...match }, body: JSON.stringify({ ...fields, ...(notesChanged ? { body: content } : {}), ...meeting })
+      })
     })
     return this.mapWrittenEvent(calendar, remote)
   }
@@ -354,12 +453,16 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
   // starts a new series from it ("this and following").
   async updateEventSeries(calendar: SyncedCalendar, current: SyncedCalendarEvent, event: CalendarEvent, scope: 'following' | 'series') {
     this.assertWritable(calendar)
-    const { master, timing, split } = await this.seriesMaster(current)
+    return this.guarded(calendar, () => this.writeEventSeries(calendar, current, event, scope))
+  }
+
+  private async writeEventSeries(calendar: SyncedCalendar, current: SyncedCalendarEvent, event: CalendarEvent, scope: 'following' | 'series') {
+    const { master, timing, split } = await this.seriesMaster(calendar, current)
     if (scope === 'following' && occurrenceKey(split) !== occurrenceKey(timing.start)) {
       const rule = parseRecurrenceRule(graphRecurrenceToRule(master.recurrence))
       if (!rule || !master.recurrence?.pattern) throw new Error('Microsoft did not return this series’ repeat pattern; synchronize and try again')
       const remaining = rule.count !== undefined ? Math.max(1, rule.count - occurrencesBefore({ ...timing, recurrenceRule: formatRecurrenceRule(rule) } as CalendarEvent, split)) : undefined
-      await this.endSeriesBefore(master, timing, split)
+      await this.endSeriesBefore(calendar, master, timing, split)
       const successor = { ...event, seriesId: undefined, originalStart: undefined, recurrenceExceptions: undefined, recurrenceRule: formatRecurrenceRule({ ...rule, count: remaining }) }
       // Graph cannot copy a meeting to another event: a Teams master gives the new series its own Teams meeting.
       const write = conferenceWrite(event, mapGraphConference(master))
@@ -372,24 +475,29 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
       return
     }
     const shifted = shiftSeriesTiming(timing, split, event)
-    const meeting = await this.meetingPatch(calendar, `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(master.id)}`, event, mapGraphConference(master))
-    await this.patchMaster(master, { ...microsoftEventBody({ ...event, ...shifted, seriesId: undefined }, { instance: true }), ...meeting })
+    const meeting = await this.meetingPatch(calendar, this.eventUrl(calendar, master.id), event, mapGraphConference(master))
+    await this.patchMaster(calendar, master, { ...microsoftEventBody({ ...event, ...shifted, seriesId: undefined }, { instance: true }), ...meeting })
   }
 
   async deleteEventSeries(calendar: SyncedCalendar, current: SyncedCalendarEvent, scope: 'following' | 'series') {
     this.assertWritable(calendar)
-    const { master, timing, split } = await this.seriesMaster(current)
-    if (scope === 'following' && occurrenceKey(split) !== occurrenceKey(timing.start)) {
-      if (!master.recurrence?.pattern) throw new Error('Microsoft did not return this series’ repeat pattern; synchronize and try again')
-      await this.endSeriesBefore(master, timing, split)
-      return
-    }
-    await retryingJson<void>(this.provider, `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(master.id)}`, this.token, { method: 'DELETE' })
+    await this.guarded(calendar, async () => {
+      const { master, timing, split } = await this.seriesMaster(calendar, current)
+      if (scope === 'following' && occurrenceKey(split) !== occurrenceKey(timing.start)) {
+        if (!master.recurrence?.pattern) throw new Error('Microsoft did not return this series’ repeat pattern; synchronize and try again')
+        await this.endSeriesBefore(calendar, master, timing, split)
+        return
+      }
+      await retryingJson<void>(this.provider, this.eventUrl(calendar, master.id), this.token, { method: 'DELETE', headers: this.masterMatch(calendar, master) })
+    })
   }
 
-  private async seriesMaster(current: SyncedCalendarEvent) {
+  // In a shared calendar the occurrence's cached revision is checked first, so a series changed elsewhere is
+  // not overwritten; the master is then written with If-Match on the copy just read.
+  private async seriesMaster(calendar: SyncedCalendar, current: SyncedCalendarEvent) {
     if (!current.seriesId) throw new Error('This event is not part of a repeating series')
-    const master = await retryingJson<GraphEvent>(this.provider, `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(current.seriesId)}`, this.token, { headers: { Prefer: 'outlook.timezone="UTC"' } })
+    await this.revisionHeaders(calendar, current)
+    const master = await retryingJson<GraphEvent>(this.provider, this.eventUrl(calendar, current.seriesId), this.token, { headers: { Prefer: 'outlook.timezone="UTC"' } })
     const mapped = master.start?.dateTime && master.end?.dateTime
       ? mapMicrosoftEvent(this.accountId, { id: current.calendarId, remoteId: '', accountId: this.accountId, provider: 'microsoft', name: '', color: '', primary: false, canWrite: true }, master)
       : undefined
@@ -399,23 +507,33 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
   }
 
   // Graph ranges end on a date in the series' zone: the day before the split occurrence.
-  private async endSeriesBefore(master: GraphEvent, timing: { start: string; allDay?: boolean; timeZone?: string }, split: string) {
+  private async endSeriesBefore(calendar: SyncedCalendar, master: GraphEvent, timing: { start: string; allDay?: boolean; timeZone?: string }, split: string) {
     const zone = timing.timeZone ?? resolveTimeZoneName(master.recurrence?.range?.recurrenceTimeZone) ?? 'UTC'
     const splitDate = /^\d{4}-\d{2}-\d{2}$/.test(split) ? split : isoDay(wallParts(split, zone).day)
     const range = { ...master.recurrence!.range, type: 'endDate', endDate: addDaysIso(splitDate, -1) }
     delete (range as { numberOfOccurrences?: number }).numberOfOccurrences
-    await this.patchMaster(master, { recurrence: { pattern: master.recurrence!.pattern, range } })
+    await this.patchMaster(calendar, master, { recurrence: { pattern: master.recurrence!.pattern, range } })
   }
 
-  private async patchMaster(master: GraphEvent, body: object) {
-    await retryingJson<GraphEvent>(this.provider, `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(master.id)}`, this.token, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  private async patchMaster(calendar: SyncedCalendar, master: GraphEvent, body: object) {
+    const written = await retryingJson<GraphEvent | undefined>(this.provider, this.eventUrl(calendar, master.id), this.token, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', ...this.masterMatch(calendar, master) }, body: JSON.stringify(body)
     })
+    // A later write to the same master in this operation matches the revision this one produced.
+    if (written?.['@odata.etag']) master['@odata.etag'] = written['@odata.etag']
+    else delete master['@odata.etag']
+  }
+
+  private masterMatch(calendar: SyncedCalendar, master: GraphEvent): Record<string, string> {
+    return calendar.sharedMailbox && master['@odata.etag'] ? { 'If-Match': master['@odata.etag'] } : {}
   }
 
   async deleteEvent(calendar: SyncedCalendar, event: SyncedCalendarEvent) {
     this.assertWritable(calendar)
-    await retryingJson<void>(this.provider, `${this.eventsUrl(calendar)}/${encodeURIComponent(event.remoteId)}`, this.token, { method: 'DELETE' })
+    await this.guarded(calendar, async () => {
+      const match = await this.revisionHeaders(calendar, event)
+      await retryingJson<void>(this.provider, `${this.eventsUrl(calendar)}/${encodeURIComponent(event.remoteId)}`, this.token, { method: 'DELETE', headers: match })
+    })
   }
 
   // RSVP through Graph's accept/tentativelyAccept/decline actions with sendResponse=true. A proposed time is
@@ -427,16 +545,17 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
     }
     if (input.proposed && input.response === 'accepted') throw new Error('Microsoft accepts a proposed time only with a tentative or decline response')
     const action = input.response === 'accepted' ? 'accept' : input.response === 'tentative' ? 'tentativelyAccept' : 'decline'
-    const url = `https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(remoteId)}`
+    if (calendar.sharedMailbox) this.assertWritable(calendar)
+    const url = this.eventUrl(calendar, remoteId)
     const graphTime = (value: string) => ({ dateTime: new Date(value).toISOString().replace(/Z$/, ''), timeZone: 'UTC' })
-    await retryingJson<void>(this.provider, `${url}/${action}`, this.token, {
+    await this.guarded(calendar, () => retryingJson<void>(this.provider, `${url}/${action}`, this.token, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         sendResponse: true,
         ...(input.comment?.trim() ? { comment: input.comment.trim().slice(0, 2_000) } : {}),
         ...(input.proposed ? { proposedNewTime: { start: graphTime(input.proposed.start), end: graphTime(input.proposed.end) } } : {})
       })
-    })
+    }))
     // A decline removes the meeting from the calendar; there is nothing left to read back.
     if (input.response === 'declined') return undefined
     const remote = await retryingJson<GraphEvent>(this.provider, url, this.token, { headers: { Prefer: 'outlook.timezone="UTC"' } })
@@ -469,10 +588,47 @@ export class MicrosoftProductivityConnector implements ProductivityConnector {
   }
 
   private eventsUrl(calendar: SyncedCalendar) {
-    return `https://graph.microsoft.com/v1.0/me/calendars/${encodeURIComponent(calendar.remoteId)}/events`
+    return `${graphRoot(calendar)}/calendars/${encodeURIComponent(calendar.remoteId)}/events`
+  }
+
+  private eventUrl(calendar: SyncedCalendar, remoteId: string) {
+    return `${graphRoot(calendar)}/events/${encodeURIComponent(remoteId)}`
+  }
+
+  /**
+   * Shared calendars only: reads the event's current revision before a change. A revision other than the
+   * cached one means it changed elsewhere, and the write is refused instead of overwriting it. The
+   * returned If-Match header makes Graph refuse (412) a change made between this check and the write.
+   */
+  private async revisionHeaders(calendar: SyncedCalendar, event: SyncedCalendarEvent): Promise<Record<string, string>> {
+    if (!calendar.sharedMailbox) return {}
+    const latest = await retryingJson<GraphEvent>(this.provider, `${this.eventUrl(calendar, event.remoteId)}?$select=id,changeKey`, this.token)
+    if (event.revision && latest.changeKey && latest.changeKey !== event.revision) throw new SharedCalendarConflictError(calendar)
+    return latest['@odata.etag'] ? { 'If-Match': latest['@odata.etag'] } : {}
+  }
+
+  /** Runs a write to a shared calendar and explains refusals; other calendars pass through unchanged. */
+  private async guarded<T>(calendar: SyncedCalendar, work: () => Promise<T>): Promise<T> {
+    const shared = calendar.sharedMailbox
+    if (!shared) return work()
+    try {
+      return await work()
+    } catch (error) {
+      if (!(error instanceof ProductivityApiError)) throw error
+      if (error.status === 412) throw new SharedCalendarConflictError(calendar)
+      if (error.status === 404) throw new Error(`This event or calendar no longer exists in ${shared.displayName}. Synchronize Calendar to update it.`)
+      if (error.status !== 403) throw error
+      // The mail worker checks the mailbox: access removed, or this calendar is now read-only.
+      try { await this.shared?.denied?.({ ownerId: shared.ownerId, calendarId: calendar.remoteId, detail: error.message }) } catch { /* The refusal is reported below either way. */ }
+      throw new Error(`Microsoft 365 refused the change: you have read-only access to this calendar in ${shared.displayName}. Ask the mailbox owner for permission to edit it. (${error.message})`)
+    }
   }
 
   private assertWritable(calendar: SyncedCalendar) {
+    if (calendar.sharedMailbox && calendar.accountId === this.accountId && calendar.provider === this.provider && this.calendarWriteAuthorized) {
+      if (calendar.sharedMailbox.revoked) throw new Error(`Access to ${calendar.sharedMailbox.displayName} was removed. Its cached calendar is read-only until you remove the mailbox in account settings.`)
+      if (!calendar.canWrite) throw new Error(`You have read-only access to ${calendar.name}. Ask the mailbox owner for permission to edit it.`)
+    }
     if (calendar.accountId !== this.accountId || calendar.provider !== this.provider || !calendar.canWrite || !this.calendarWriteAuthorized) {
       throw new Error('Reconnect this Microsoft account once to enable Calendar editing')
     }

@@ -7,8 +7,13 @@ import type { MailDatabase, ParsedMailMessage } from '../store/database'
 import type { GmailClient, GmailMessageResource, GmailRawMessage } from '../providers/gmail-client'
 import { microsoftMessageLabels, type GraphMessage, type MicrosoftGraphClient } from '../providers/microsoft-client'
 import type { ImapFolder, ImapSmtpClient } from '../providers/imap-client'
-import { gmailHeaderBlock, gmailPartialContent, graphPartialContent, type PartialAttachmentInfo, type PartialMessageContent } from './offline-parts'
-import { stateSatisfies, uniformPolicy, wantedContent, type MailWantedContent, type OfflinePolicyContext } from '@shared/mail/offline-sync'
+import { EwsError, t, tText, type EwsClient } from '../../exchange/ews-client'
+import {
+  EXCHANGE_BODY_SHAPE, EXCHANGE_HEADER_SHAPE, emptyExchangeState, exchangeItemDate, exchangeMailFolderIds, exchangeMessageId, exchangeMessageLabels, exchangeThreadId, searchExchangeMail,
+  type ExchangePendingItem, type ExchangeProviderState, type ExchangeSyncScope
+} from '../../exchange/ews-mail'
+import { exchangePartialContent, gmailHeaderBlock, gmailPartialContent, graphPartialContent, type PartialAttachmentInfo, type PartialMessageContent } from './offline-parts'
+import { isDefaultScope, messageLocations, startForLocations, stateSatisfies, uniformPolicy, wantedContent, type MailWantedContent, type OfflinePolicyContext } from '@shared/mail/offline-sync'
 import type { MailOfflineContentState } from '@shared/types/offline-sync-types'
 
 /**
@@ -47,11 +52,13 @@ export type DownloadOutcome =
 type GmailOfflineClient = Pick<GmailClient, 'getRawMessage' | 'getMessage' | 'listMessages'>
 type GraphOfflineClient = Pick<MicrosoftGraphClient, 'messageRaw' | 'messageFields' | 'attachmentList' | 'search'>
 type ImapOfflineClient = Pick<ImapSmtpClient, 'fetchRaw' | 'fetchPartial' | 'withConnection' | 'listFolders' | 'searchText'>
+type ExchangeOfflineClient = Pick<EwsClient, 'getItems' | 'getMime' | 'call'>
 
 export interface OfflineProviderClients {
   gmail(accountId: string): GmailOfflineClient
   microsoft(accountId: string): GraphOfflineClient
   imap(accountId: string): Promise<ImapOfflineClient>
+  exchange(accountId: string): Promise<ExchangeOfflineClient>
 }
 
 const stored = (value: StoredMessage): DownloadOutcome => ({ outcome: 'stored', stored: value })
@@ -383,6 +390,103 @@ export async function downloadImapMessage(deps: OfflineDownloadDeps, client: Pic
   }))
 }
 
+// ---- Exchange (EWS) ----------------------------------------------------------
+
+type XmlItem = Parameters<typeof exchangePartialContent>[0]
+
+async function exchangeRaw(client: Pick<EwsClient, 'getMime'>, itemId: string) {
+  const [mime] = await client.getMime([itemId])
+  if (!mime) throw new EwsError('The item was not found', 'ErrorItemNotFound')
+  if (mime instanceof EwsError) throw mime
+  return mime
+}
+
+async function exchangeProperties(client: Pick<EwsClient, 'getItems'>, itemId: string, withBody: boolean) {
+  const [item] = await client.getItems([itemId], withBody ? EXCHANGE_BODY_SHAPE : EXCHANGE_HEADER_SHAPE)
+  if (!item) throw new EwsError('The item was not found', 'ErrorItemNotFound')
+  if (item instanceof EwsError) throw item
+  return item
+}
+
+const exchangeHistoryId = (item: XmlItem) => `ews:${t(item, 'ItemId')?.attributes.ChangeKey ?? Date.now()}`
+
+function exchangePartialInput(item: XmlItem, base: Pick<PartialStoreInput, 'id' | 'threadId' | 'historyId' | 'labelIds' | 'internalDate' | 'remoteFolderId' | 'remoteUid'>, state: PartialStoreInput['state']): PartialStoreInput {
+  const preview = tText(item, 'Preview')
+  return { ...base, ...(preview ? { snippet: preview } : {}), sizeEstimate: Number(tText(item, 'Size')) || 0, content: exchangePartialContent(item), state }
+}
+
+/**
+ * EWS: GetItem with IncludeMimeContent for full content, or GetItem property
+ * shapes otherwise (header properties and attachment metadata, plus Body). One
+ * GetItem reads the batch's folders, dates and headers; each message then
+ * downloads what its places ask for. Results are in request order.
+ */
+export async function downloadExchangeMessages(deps: OfflineDownloadDeps, client: Pick<EwsClient, 'getItems' | 'getMime'>, accountId: string, items: ExchangePendingItem[], folders: { special: Record<string, string>; folderIds: Set<string> }, context: OfflinePolicyContext): Promise<(DownloadOutcome | Error)[]> {
+  const { database } = deps
+  const headers = await client.getItems(items.map((item) => item.remoteUid), EXCHANGE_HEADER_SHAPE)
+  const outcomes: (DownloadOutcome | Error)[] = []
+  for (const [index, item] of items.entries()) {
+    const header = headers[index] ?? new EwsError('The item was not found', 'ErrorItemNotFound')
+    if (header instanceof EwsError) {
+      outcomes.push(header)
+      continue
+    }
+    try {
+      const parent = t(header, 'ParentFolderId')?.attributes.Id
+      const folderId = parent && folders.folderIds.has(parent) ? parent : item.remoteFolderId ?? parent ?? ''
+      const labels = exchangeMessageLabels(folderId, folders.special, header)
+      const internalDate = exchangeItemDate(header)
+      const existing = storedState(database, accountId, item.id)
+      const wanted = wantedContent(context, internalDate ?? '', labels)
+      if (alreadyCurrent(existing, wanted)) {
+        database.updateMessageLabels(accountId, item.id, labels, exchangeHistoryId(header), { remoteFolderId: folderId, remoteUid: item.remoteUid })
+        database.markSyncItem(accountId, item.id, 'complete')
+        outcomes.push({ outcome: 'current' })
+        continue
+      }
+      if (wanted === 'outside') {
+        database.offline.dropSyncItem(accountId, item.id)
+        outcomes.push({ outcome: 'outside' })
+        continue
+      }
+      const base = { id: item.id, threadId: item.threadId, historyId: exchangeHistoryId(header), labelIds: labels, internalDate, remoteFolderId: folderId, remoteUid: item.remoteUid }
+      if (wanted === 'full') {
+        const mime = await exchangeRaw(client, item.remoteUid)
+        outcomes.push(stored(await deps.storeRaw(accountId, { ...base, raw: mime.raw, sizeEstimate: Number(tText(mime.item, 'Size')) || mime.raw.byteLength })))
+      } else if (wanted === 'bodies') {
+        outcomes.push(stored(await storePartialMessage(deps, accountId, exchangePartialInput(await exchangeProperties(client, item.remoteUid, true), base, 'body'))))
+      } else {
+        outcomes.push(stored(await storePartialMessage(deps, accountId, exchangePartialInput(header, base, 'headers'))))
+      }
+    } catch (error) {
+      outcomes.push(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+  return outcomes
+}
+
+/**
+ * The offline-scope hooks of one Exchange sync pass. SyncFolderItems lists
+ * every message with its received date, so the window is applied to the
+ * listing; with the default scope the sync keeps its MIME batch download.
+ */
+export function exchangeSyncScope(deps: OfflineDownloadDeps, client: Pick<EwsClient, 'getItems' | 'getMime'>, accountId: string, context: OfflinePolicyContext): ExchangeSyncScope<ParsedMailMessage> {
+  const { database } = deps
+  return {
+    windowStart: (labels) => startForLocations(context, messageLocations(labels)),
+    plan(messageId, date, labels) {
+      const wanted = wantedContent(context, date ?? '', labels)
+      const existing = storedState(database, accountId, messageId)
+      if (!existing) return wanted === 'outside' ? 'outside' : 'download'
+      return alreadyCurrent(existing, wanted) ? 'current' : 'download'
+    },
+    ...(isDefaultScope(context) ? {} : {
+      download: async (items: ExchangePendingItem[], folders: { special: Record<string, string>; folderIds: Set<string> }) =>
+        (await downloadExchangeMessages(deps, client, accountId, items, folders, context)).map((outcome) => outcome instanceof Error ? outcome : outcome.outcome === 'stored' ? outcome.stored : undefined)
+    })
+  }
+}
+
 // ---- On demand -------------------------------------------------------------
 
 /** Downloads the complete original of a cached message, e.g. when a header-only message is opened or an attachment is requested. */
@@ -400,6 +504,14 @@ export async function fetchFullMessage(deps: OfflineDownloadDeps, clients: Offli
     return deps.storeRaw(accountId, {
       id: messageId, threadId: row.threadId, historyId: row.historyId, raw: await clients.microsoft(accountId).messageRaw(messageId),
       labelIds: row.labelIds, internalDate: row.internalDate, remoteFolderId: row.remoteFolderId, remoteUid: row.remoteUid
+    })
+  }
+  if (provider === 'exchange') {
+    if (!row.remoteUid) throw new Error('The Exchange item reference is missing')
+    const mime = await exchangeRaw(await clients.exchange(accountId), row.remoteUid)
+    return deps.storeRaw(accountId, {
+      id: messageId, threadId: row.threadId, historyId: row.historyId, raw: mime.raw, labelIds: row.labelIds,
+      internalDate: row.internalDate, sizeEstimate: Number(tText(mime.item, 'Size')) || mime.raw.byteLength, remoteFolderId: row.remoteFolderId, remoteUid: row.remoteUid
     })
   }
   const uid = Number(row.remoteUid)
@@ -435,6 +547,13 @@ export async function upgradeStoredMessage(deps: OfflineDownloadDeps, clients: O
     return stored(await storeGraphPartial(deps, clients.microsoft(accountId), accountId, {
       message: { id: messageId }, folderId: row.remoteFolderId ?? '', labels: row.labelIds, threadId: row.threadId, historyId: row.historyId, internalDate: row.internalDate
     }, 'body'))
+  }
+  if (provider === 'exchange') {
+    if (!row.remoteUid) throw new Error('The Exchange item reference is missing')
+    const item = await exchangeProperties(await clients.exchange(accountId), row.remoteUid, true)
+    return stored(await storePartialMessage(deps, accountId, exchangePartialInput(item, {
+      id: messageId, threadId: row.threadId, historyId: row.historyId, labelIds: row.labelIds, internalDate: row.internalDate, remoteFolderId: row.remoteFolderId, remoteUid: row.remoteUid
+    }, 'body')))
   }
   const uid = Number(row.remoteUid)
   if (!row.remoteFolderId || !Number.isSafeInteger(uid)) throw new Error('The IMAP message reference is invalid')
@@ -486,6 +605,31 @@ export async function searchServer(deps: OfflineDownloadDeps, clients: OfflinePr
       const result = await storeGraphPartial(deps, client, accountId, { message, folderId, labels, threadId: message.conversationId ?? message.id, historyId: `graph:${Date.now()}` }, 'headers')
       threadIds.add(result.record.threadId)
       added += 1
+    }
+  } else if (provider === 'exchange') {
+    // FindItem with a QueryString per mail folder; uncached matches are read with one GetItem per batch.
+    const client = await clients.exchange(accountId)
+    const state = database.getProviderState<ExchangeProviderState>(accountId, emptyExchangeState())
+    const fresh = (await searchExchangeMail(client, exchangeMailFolderIds(state), query, limit)).filter((hit) => !known(exchangeMessageId(hit.itemId)))
+    for (let offset = 0; offset < fresh.length; offset += 20) {
+      const batch = fresh.slice(offset, offset + 20)
+      const items = await client.getItems(batch.map((hit) => hit.itemId), EXCHANGE_HEADER_SHAPE)
+      for (const [index, hit] of batch.entries()) {
+        const item = items[index]
+        // Moved or deleted since the search ran.
+        if (!item || item instanceof EwsError) continue
+        const result = await storePartialMessage(deps, accountId, exchangePartialInput(item, {
+          id: exchangeMessageId(hit.itemId),
+          threadId: exchangeThreadId(t(item, 'ConversationId')?.attributes.Id, hit.itemId),
+          historyId: exchangeHistoryId(item),
+          labelIds: exchangeMessageLabels(hit.folderId, state.special ?? {}, item),
+          internalDate: exchangeItemDate(item),
+          remoteFolderId: hit.folderId,
+          remoteUid: hit.itemId
+        }, 'headers'))
+        threadIds.add(result.record.threadId)
+        added += 1
+      }
     }
   } else {
     const client = await clients.imap(accountId)
