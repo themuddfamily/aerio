@@ -107,7 +107,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) })
 })
 
-const chatGate = (enabled: boolean) => ({ enabled, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 43.0.0', message: enabled ? 'Chat is available.' : 'Chat stays unavailable until these checks pass: two-device interoperability.' })
+const chatGate = (enabled: boolean) => ({ enabled, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 45.2.0', message: enabled ? 'Chat is available.' : 'Chat stays unavailable until these checks pass: two-device interoperability.' })
 const chatRoom = { accountId: 'chat-1', roomId: '!r:example.org', name: 'Team', encrypted: true, membership: 'join', isDirect: false, unread: 3, muted: false, previews: false }
 function chatApi(enabled: boolean) {
   let listener: ((event: any) => void) | undefined
@@ -562,7 +562,7 @@ describe('Application profile switching', () => {
     } })
     try {
       renderApp(); await screen.findByRole('region', { name: 'Mail mock' })
-      fireEvent.click(screen.getByRole('button', { name: 'Switch application profile' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Switch application profiles' }))
       await screen.findByRole('button', { name: 'Switch to Work' })
       fireEvent.click(screen.getByRole('button', { name: 'Switch to Work' }))
       await waitFor(() => expect(switchProfile).toHaveBeenCalledWith('work'))

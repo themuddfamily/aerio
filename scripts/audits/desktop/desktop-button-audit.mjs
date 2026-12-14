@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
-import { desktopAuditEnvironment, desktopAuditVisible } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow, desktopAuditVisible } from './electron-audit-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-button-audit-'))
@@ -34,7 +34,7 @@ try {
     cwd: root,
     env: desktopAuditEnvironment()
   })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   auditPage = page
   const trackRuntimeErrors = (target) => {
     target.on('pageerror', (error) => runtimeErrors.push(error.message))

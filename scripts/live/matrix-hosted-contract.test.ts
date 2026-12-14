@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { HOSTED_CHECKS, publicAddress, validateHostedConfig, validateReport } from './matrix-hosted-contract.mjs'
 const config = { homeserver: 'https://matrix.example.org', userA: '@a:example.org', passwordA: 'private-password-a', userB: '@b:example.org', passwordB: 'private-password-b', disposableAccounts: true, acceptServerMutations: true }
-const report = () => ({ sdk: 'matrix-js-sdk 43.0.0', electron: '43.7.7', homeserver: config.homeserver, checkedAt: new Date().toISOString(), versions: ['r0.6.1', 'v1.11'], capabilities: { password: true, names: ['m.room_versions'] }, checks: HOSTED_CHECKS.map((id: string) => ({ id, passed: true })) })
+const report = () => ({ sdk: 'matrix-js-sdk 45.2.0', electron: '43.7.7', homeserver: config.homeserver, checkedAt: new Date().toISOString(), versions: ['r0.6.1', 'v1.11'], capabilities: { password: true, names: ['m.room_versions'] }, checks: HOSTED_CHECKS.map((id: string) => ({ id, passed: true })) })
 describe('hosted Matrix acceptance contract (no network or evidence writes)', () => {
   it('fails closed on missing credentials, consent, duplicate users, private origins or unsafe URLs', () => {
     for (const value of [undefined, {}, { ...config, passwordB: '' }, { ...config, disposableAccounts: false }, { ...config, acceptServerMutations: false }, { ...config, userB: config.userA }, ...['http://matrix.example.org', 'https://127.0.0.1', 'https://10.0.0.1', 'https://server.local', 'https://u:p@matrix.example.org', 'https://matrix.example.org?token=secret'].map((homeserver) => ({ ...config, homeserver }))]) expect(() => validateHostedConfig(value)).toThrow()

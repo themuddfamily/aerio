@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
 import electronPath from 'electron'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 /**
  * Real-Electron Chat gate audit (E30). With a fresh profile it verifies that
@@ -23,7 +23,7 @@ let application
 
 async function launch(extra = {}) {
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: { ...desktopAuditEnvironment(), ...extra } })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   await page.waitForSelector('.app')
   return page
 }
@@ -43,7 +43,7 @@ async function waitForEvidence(timeout = 90_000) {
 try {
   let page = await launch({ AERIO_CHAT_PREVIEW: '0' })
   const evidence = await waitForEvidence()
-  assert.equal(evidence.sdk, 'matrix-js-sdk 43.0.0')
+  assert.equal(evidence.sdk, 'matrix-js-sdk 45.2.0')
   assert.equal(evidence.electron, await application.evaluate(() => process.versions.electron))
   assert.equal(evidence.cryptoPersistence.passed, true, evidence.cryptoPersistence.detail)
   assert.equal(evidence.interoperability, undefined)

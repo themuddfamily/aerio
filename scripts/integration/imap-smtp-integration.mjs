@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import hoodiecrow from 'hoodiecrow-imap'
 import { SMTPServer } from 'smtp-server'
-import { generate } from 'selfsigned'
+import { generate } from '../fixtures/self-signed-certificate.ts'
 import { ImapSmtpClient } from '../../electron/mail/providers/imap-client.ts'
 import { MailWorkerClient } from '../../electron/mail/worker/worker-client.ts'
 
@@ -220,7 +220,7 @@ async function scenario(security) {
     assert.equal(imap.getMailbox('Clients'), undefined)
     assert.equal(imap.getMailbox('Discarded').messages.length, trashBefore + 1)
     imap.setCommandHandler('SELECT', select); releaseStaleSelect()
-    assert.ok(protocol.some((entry) => entry.command === 'SELECT' && entry.mailbox === 'Clients' && entry.status === 'BAD'), 'The concurrent deletion must actually reject the stale server SELECT')
+    assert.ok(protocol.some((entry) => entry.command === 'SELECT' && entry.mailbox === 'Clients' && entry.status === 'NO'), 'The concurrent deletion must actually reject the stale server SELECT')
     await sync()
     assert.equal((await worker.request({ type: 'mail:list', payload: { folder: 'trash', accountIds: ['integration'] } })).items.some((item) => item.subject === 'Filed project message'), true)
     await worker.request({ type: 'network', payload: { online: false } })

@@ -154,8 +154,13 @@ export class ImapSmtpClient {
       const folder = folders.find((item) => item.path === path)
       if (!folder) throw new FolderConflictError('The folder was renamed or removed on the mail server')
       if (delimiter && folders.some((item) => item.path.startsWith(`${path}${delimiter}`))) throw new Error('Delete or move this folder’s subfolders first')
-      const status = await client.status(path, { messages: true })
-      const count = status.messages ?? 0
+      // A rejected STATUS says nothing about the folder, so it is never treated as empty.
+      const messageCount = async () => {
+        const status = await client.status(path, { messages: true })
+        if (!status) throw new Error('The mail server could not report how many messages this folder holds, so the folder was kept')
+        return status.messages ?? 0
+      }
+      const count = await messageCount()
       let movedTo: string | undefined
       if (count > 0) {
         if (!allowNonEmpty) throw new FolderNotEmptyError(count)
@@ -166,7 +171,7 @@ export class ImapSmtpClient {
           const moved = await client.messageMove('1:*', movedTo)
           if (!moved) throw new Error('The mail server could not move the messages to Trash')
         } finally { lock.release() }
-        const remaining = (await client.status(path, { messages: true })).messages ?? 0
+        const remaining = await messageCount()
         if (remaining > 0) throw new Error(`${remaining} message${remaining === 1 ? '' : 's'} could not be moved to Trash, so the folder was kept`)
       }
       await client.mailboxDelete(path)

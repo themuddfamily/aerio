@@ -555,7 +555,7 @@ export default function App() {
             }} />
             <button className="profile-button" aria-label={`Profile: ${profile.displayName}`} title="Your Aerio profile" onClick={() => setProfileOpen(true)} onContextMenu={(event) => showContextMenu(event, [
               { label: 'Open profile', icon: UserRound, action: () => setProfileOpen(true) }
-            ], profile.displayName)}><span>{profile.avatarDataUrl ? <img src={profile.avatarDataUrl} alt="" /> : profileInitials}</span><i /></button>
+            ], profile.displayName)}><span data-initials={profile.avatarDataUrl ? undefined : profileInitials}>{profile.avatarDataUrl ? <img src={profile.avatarDataUrl} alt="" /> : null}</span><i /></button>
           </div>
         </nav>
         <main className="app-main">

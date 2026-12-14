@@ -16,7 +16,7 @@ import type { ChatGateCheck, ChatGateStatus } from '@shared/types/chat-types'
  *
  * AERIO_CHAT_PREVIEW=1 waives only the interoperability check, for development.
  */
-export const CHAT_SDK_VERSION = 'matrix-js-sdk 43.0.0'
+export const CHAT_SDK_VERSION = 'matrix-js-sdk 45.2.0'
 
 export interface ChatGateEvidence {
   sdk: string

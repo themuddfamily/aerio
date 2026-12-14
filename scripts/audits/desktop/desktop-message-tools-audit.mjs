@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
 import { MailDatabase } from '../../../electron/mail/store/database.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-message-tools-audit-'))
@@ -46,7 +46,7 @@ const choose = async (page, label) => {
 }
 try {
   application = await launch()
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   track(page)
   await page.locator('.message-row').first().click()
   await page.locator('.thread-message').last().waitFor()
@@ -128,7 +128,7 @@ try {
   await windowPage.getByRole('button', { name: 'Cancel', exact: true }).click()
   await application.close()
   application = await launch()
-  const reopened = await application.firstWindow()
+  const reopened = await firstAppWindow(application)
   track(reopened)
   await reopened.locator('.message-row').first().click()
   await reopened.getByText('Urgent', { exact: true }).waitFor()

@@ -1,4 +1,4 @@
-import { generate } from 'selfsigned'
+import { generate } from '../../../scripts/fixtures/self-signed-certificate'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Pop3Error, Pop3Session, validUidl, type Pop3ClientOptions } from './pop3-client'
 import { FakePop3Server, type FakePop3Options } from './pop3-test-server'

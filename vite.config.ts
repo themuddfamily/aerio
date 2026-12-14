@@ -16,6 +16,9 @@ export default defineConfig({
   resolve: { alias },
   test: {
     setupFiles: ['./config/vitest.setup.ts'],
+    // Vitest 5 clears mock history before every test by default; suites here
+    // assert on calls recorded at import time and in beforeAll hooks.
+    clearMocks: false,
     exclude: ['**/node_modules/**', '**/dist/**', '.claude/**', 'mobile/**'],
     // Component suites run in parallel; a longer ceiling avoids load-only timeouts.
     testTimeout: 20000,

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { _electron as electron } from 'playwright-core'
 import electronPath from 'electron'
 import { MailDatabase } from '../../../electron/mail/store/database.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-tasks-write-audit-'))
@@ -34,7 +34,7 @@ try {
   mail.upsertAccount({ id: accountId, provider: 'gmail', email: 'fixture@example.test', displayName: 'Write audit', color: '#6558e8', status: 'paused', archived: false, signature: '', notifications: false, syncEnabled: true })
   mail.close()
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: desktopAuditEnvironment() })
-  page = await application.firstWindow()
+  page = await firstAppWindow(application)
   page.on('dialog', (dialog) => dialog.accept())
   page.setDefaultTimeout(15_000)
   await page.context().setOffline(true)

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-accessibility-audit-'))
@@ -39,7 +39,7 @@ try {
     cwd: root,
     env: desktopAuditEnvironment()
   })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   await page.waitForSelector('.app')
 
   const moduleRail = page.locator('.module-rail')

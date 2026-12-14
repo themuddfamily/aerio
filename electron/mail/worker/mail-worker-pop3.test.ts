@@ -64,7 +64,7 @@ afterAll(async () => {
 
 const subjects = async (folder: string) => ((await request({ type: 'mail:list', payload: { accountIds: [ACCOUNT], folder, pageSize: 50 } })).items as { subject: string }[]).map((item) => item.subject).sort()
 
-describe.sequential('mail worker with a POP3 account', () => {
+describe('mail worker with a POP3 account', { concurrent: false }, () => {
   it('downloads POP3 mail into the account Inbox through the normal sync path', async () => {
     await request({ type: 'sync:start', payload: { accountId: ACCOUNT } })
     await vi.waitFor(async () => expect(await subjects('inbox')).toEqual(['first', 'second']), { timeout: 10_000 })

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import hoodiecrow from 'hoodiecrow-imap'
-import { generate } from 'selfsigned'
+import { generate } from '../fixtures/self-signed-certificate.ts'
 import { ImapSmtpClient } from '../../electron/mail/providers/imap-client.ts'
 import { MailDatabase } from '../../electron/mail/store/database.ts'
 

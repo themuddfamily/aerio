@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
 import { ProductivityStore } from '../../../electron/productivity/store.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const temporaryRoot = realpathSync(tmpdir())
@@ -25,7 +25,7 @@ store.saveLocal(snapshot); store.close()
 let application
 try {
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: desktopAuditEnvironment() })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   assert.equal(await application.evaluate(({ app }) => app.getPath('userData')), profile, 'Fixture attachment paths must use the native user-data directory')
   page.on('dialog', (dialog) => dialog.accept())
   await page.waitForSelector('.app')

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { generate } from 'selfsigned'
+import { generate } from '../../../scripts/fixtures/self-signed-certificate'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pop3AccountInput, Pop3ConnectionConfig } from '@shared/types/pop3-types'
 import { FakePop3Server } from './pop3-test-server'

@@ -286,7 +286,7 @@ vi.mock('./exchange/exchange-ipc', () => ({ registerExchangeAccounts: vi.fn(() =
 const serverNotesMocks = vi.hoisted(() => ({ setup: { service: { localSaved: vi.fn() }, ipc: {}, removeAccount: vi.fn(), close: vi.fn() } }))
 vi.mock('./productivity/notes/server-notes-setup', () => ({ setupServerNotes: vi.fn(() => serverNotesMocks.setup) }))
 const chatMocks = vi.hoisted(() => {
-  const gate = { enabled: false, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 43.0.0', message: 'Chat stays unavailable until these checks pass: two-device interoperability.' }
+  const gate = { enabled: false, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 45.2.0', message: 'Chat stays unavailable until these checks pass: two-device interoperability.' }
   const service = { timeline: vi.fn(() => ({ items: [] })), snapshot: vi.fn(() => ({ gate: { ...gate, enabled: true }, accounts: [], rooms: [], verifications: [] })) }
   const runtime = {
     current: undefined as undefined | typeof service,
@@ -327,7 +327,7 @@ const invoke = (channel: string, ...args: any[]) => {
   return handler(event(), ...args)
 }
 
-describe.sequential('Electron main process', () => {
+describe('Electron main process', { concurrent: false }, () => {
   beforeAll(async () => {
     mocks.setExistsResult((path) => path.endsWith('icon.png') || path.endsWith('trayTemplate.png'))
     await import('./main')

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { _electron as electron } from 'playwright-core'
 import electronPath from 'electron'
 import { MailDatabase } from '../../../electron/mail/store/database.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-tasks-consent-audit-'))
@@ -17,7 +17,7 @@ const listId = `${accountId}:google-task-list:list`
 let application, page
 async function launch(previous) {
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: desktopAuditEnvironment() })
-  page = await application.firstWindow(); page.setDefaultTimeout(15_000)
+  page = await firstAppWindow(application); page.setDefaultTimeout(15_000)
   await page.context().setOffline(true)
   await page.waitForSelector('.app')
   await page.evaluate(async () => { window.dispatchEvent(new Event('offline')); await window.aerio.mail.accounts.list() })

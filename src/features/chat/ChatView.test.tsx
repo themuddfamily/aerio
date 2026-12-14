@@ -14,7 +14,7 @@ const account: ChatAccountSummary = {
 const room: ChatRoomSummary = { accountId: 'acct', roomId: '!team:example.org', name: 'Team', encrypted: true, membership: 'join', isDirect: false, unread: 2, muted: false, previews: false }
 const invite: ChatRoomSummary = { ...room, roomId: '!invite:example.org', name: 'Planning', membership: 'invite', inviter: '@bob:example.org', unread: 0 }
 const plain: ChatRoomSummary = { ...room, roomId: '!plain:example.org', name: 'Lobby', encrypted: false, unread: 0 }
-const gate = { enabled: true, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 43.0.0', message: 'Chat is available.' }
+const gate = { enabled: true, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 45.2.0', message: 'Chat is available.' }
 const page: ChatTimelinePage = {
   accountId: 'acct', roomId: room.roomId, encrypted: true, gapBefore: true,
   items: [

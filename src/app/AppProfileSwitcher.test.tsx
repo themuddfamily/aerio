@@ -8,7 +8,7 @@ beforeEach(() => { vi.clearAllMocks(); Object.defineProperty(window, 'aerio', { 
 describe('application profile switcher', () => {
   it('loads profiles, creates empty profiles and renames without changing identity', async () => {
     render(<AppProfileSwitcher onPrepareSwitch={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Switch application profile' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Switch application profiles' }))
     await screen.findByText('Personal')
     expect(screen.getByRole('button', { name: 'Switch to Personal' })).toBeDisabled()
     fireEvent.change(screen.getByLabelText('New profile name'), { target: { value: 'Family' } })
@@ -23,7 +23,7 @@ describe('application profile switcher', () => {
   it('flushes the current workspace before restarting and shows preparation failures', async () => {
     const prepare = vi.fn(async () => { throw new Error('Local data could not be saved') })
     render(<AppProfileSwitcher onPrepareSwitch={prepare} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Switch application profile' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Switch application profiles' }))
     await screen.findByText('Work')
     fireEvent.click(screen.getByRole('button', { name: 'Switch to Work' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Local data could not be saved')

@@ -112,7 +112,7 @@ describe('CalDAV tasks in the Tasks view', () => {
     await user.click(within(dialog).getByLabelText(/Import them as copies/))
     await user.click(within(dialog).getByRole('button', { name: 'Import 2 tasks' }))
     expect(api.ics.importConnected).toHaveBeenCalledWith(davList.id, preview.items.map((item) => item.source), 'copy')
-    await user.click(screen.getByRole('button', { name: 'Export Reminders as .ics' }))
+    await user.click(screen.getByRole('button', { name: 'Export this list (Reminders) as .ics' }))
     expect(api.ics.exportList).toHaveBeenCalledWith({ kind: 'connected', listId: davList.id })
     await waitFor(() => expect(onToast).toHaveBeenCalledWith('1 task exported'))
   })

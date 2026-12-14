@@ -32,7 +32,7 @@ async function run() {
   stage = 'public-host-validation'
   if (!offline) { const addresses = await lookup(new URL(config.homeserver).hostname, { all: true }); if (!addresses.length || addresses.some((address) => !publicAddress(address.address))) throw Error('Hosted DNS must resolve only to public addresses') }
   const sdk = `matrix-js-sdk ${JSON.parse(readFileSync(join(root, 'node_modules/matrix-js-sdk/package.json'), 'utf8')).version}`
-  if (sdk !== 'matrix-js-sdk 43.0.0') throw Error('Unexpected SDK version')
+  if (sdk !== 'matrix-js-sdk 45.2.0') throw Error('Unexpected SDK version')
   stage = 'building-shipped-service'
   // Compile the actual production service/preload configs, not a test substitute.
   await build({ configFile: join(root, 'config/vite.chat-service.config.ts'), logLevel: 'silent' })

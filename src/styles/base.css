@@ -316,6 +316,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .profile-button span img { width: 100%; height: 100%; object-fit: cover; }
 
+/* Initials are a graphic stand-in for the avatar, so they stay out of the button's text content
+   and its accessible name ("Profile: <name>") is the only label. */
+.profile-button span[data-initials]::before { content: attr(data-initials); }
+
 .profile-button i {
   position: absolute;
   bottom: 4px;

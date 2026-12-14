@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import { _electron as electron } from 'playwright-core'
 import electronPath from 'electron'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-app-lock-audit-'))
@@ -13,7 +13,7 @@ let application
 
 async function launch() {
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: desktopAuditEnvironment() })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   await page.context().setOffline(true)
   await page.waitForSelector('.app')
   return page

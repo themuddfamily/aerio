@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron as electron } from 'playwright-core'
-import { desktopAuditEnvironment } from '../desktop/electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from '../desktop/electron-audit-environment.mjs'
 import { auditLinuxTrayHost } from './linux-tray-host-audit.mjs'
 import { auditMacIntegration } from './mac-integration-audit.mjs'
 
@@ -24,7 +24,7 @@ async function launch(login = false) {
   const env = desktopAuditEnvironment()
   env.AERIO_TEST_HIDDEN = '0'
   application = await electron.launch({ executablePath: executable, args: [`--user-data-dir=${profile}`, ...(login ? ['--aerio-login'] : [])], env, timeout: 30_000 })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   page.on('pageerror', (error) => errors.push(error.message))
   await page.context().setOffline(true)
   await page.getByRole('button', { name: 'Settings', exact: true }).waitFor()

@@ -282,7 +282,7 @@ async function request(command: any) {
   return [...mocks.posted].reverse().find((message: any) => message.kind === 'response' && message.id === id)
 }
 
-describe.sequential('mail worker protocol routing', () => {
+describe('mail worker protocol routing', { concurrent: false }, () => {
   beforeAll(() => { mocks.posted.length = 0 })
 
   it('rejects commands before initialization, then starts the database and timers', async () => {

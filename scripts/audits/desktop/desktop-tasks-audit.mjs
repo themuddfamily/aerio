@@ -8,7 +8,7 @@ import electronPath from 'electron'
 import { MailDatabase } from '../../../electron/mail/store/database.ts'
 import { TaskStore } from '../../../electron/productivity/tasks/task-store.ts'
 import { ProductivityStore } from '../../../electron/productivity/store.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-tasks-audit-'))
@@ -19,7 +19,7 @@ let application
 let taskId
 async function launch() {
   application = await electron.launch({ executablePath: electronPath, args: [root, `--user-data-dir=${profile}`], cwd: root, env: desktopAuditEnvironment() })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   page.on('dialog', (dialog) => dialog.accept())
   await page.context().setOffline(true)
   await page.waitForSelector('.app')

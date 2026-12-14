@@ -56,7 +56,7 @@ try {
   assert.equal((await page.evaluate(() => window.aerio.loadPreferences())).settings.theme, 'dark')
   assert.equal(await page.evaluate(() => localStorage.getItem('profile-isolation-fixture')), null)
   assert.equal(await application.evaluate(({ app }) => app.getPath('userData')), profileRoot)
-  await page.getByRole('button', { name: 'Switch application profile' }).click()
+  await page.getByRole('button', { name: 'Switch application profiles' }).click()
   await page.getByRole('dialog', { name: 'Application profiles' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Switch to Personal' }).isDisabled(), true)
   console.log('✓ isolated profile databases, preferences, browser storage, startup selection and existing default profile preserved across four real launches')

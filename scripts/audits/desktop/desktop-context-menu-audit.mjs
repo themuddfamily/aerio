@@ -7,7 +7,7 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
 import { MailDatabase } from '../../../electron/mail/store/database.ts'
 import { ProductivityStore } from '../../../electron/productivity/store.ts'
-import { desktopAuditEnvironment } from './electron-audit-environment.mjs'
+import { desktopAuditEnvironment, firstAppWindow } from './electron-audit-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const profile = mkdtempSync(join(tmpdir(), 'aerio-context-menu-audit-'))
@@ -141,7 +141,7 @@ try {
     cwd: root,
     env: desktopAuditEnvironment()
   })
-  const page = await application.firstWindow()
+  const page = await firstAppWindow(application)
   const trackRuntimeErrors = (target) => {
     target.on('pageerror', (error) => runtimeErrors.push(error.message))
     target.on('console', (message) => { if (message.type() === 'error') runtimeErrors.push(message.text()) })

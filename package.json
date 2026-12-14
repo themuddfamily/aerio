@@ -65,55 +65,53 @@
   "dependencies": {
     "@xmpp/client": "0.14.0",
     "date-fns": "^4.4.0",
-    "electron-updater": "^6.8.9",
-    "entities": "^8.0.0",
-    "google-auth-library": "^11.0.0",
-    "imapflow": "^1.6.6",
-    "lucide-react": "^1.30.0",
-    "matrix-js-sdk": "43.0.0",
-    "node-forge": "^1.4.0",
-    "nodemailer": "^10.0.13",
-    "openpgp": "^6.3.2",
-    "postal-mime": "^2.7.6",
+    "electron-updater": "^6.8.11",
+    "entities": "^9.0.0",
+    "google-auth-library": "^11.4.0",
+    "imapflow": "^2.12.4",
+    "lucide-react": "^1.91.0",
+    "matrix-js-sdk": "45.2.0",
+    "node-forge": "^1.4.5",
+    "nodemailer": "^10.6.7",
+    "openpgp": "^6.3.3",
+    "postal-mime": "^4.2.1",
     "pst-extractor": "1.12.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "sanitize-html": "^2.18.0",
-    "tldts": "^7.4.10"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sanitize-html": "^2.18.2",
+    "tldts": "^7.6.8"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.12.1",
-    "@testing-library/jest-dom": "^7.0.0",
-    "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.3",
-    "@types/node": "^26.2.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^26.6.12",
     "@types/node-forge": "^1.3.14",
-    "@types/nodemailer": "^8.0.1",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@types/sanitize-html": "^2.16.1",
-    "@types/xmpp__client": "0.14.1",
-    "@vitejs/plugin-react": "^6.0.5",
-    "@vitest/coverage-v8": "^4.1.11",
-    "electron": "^43.7.7",
-    "electron-builder": "^26.15.3",
-    "hoodiecrow-imap": "^2.1.0",
-    "js-yaml": "^4.3.2",
-    "jsdom": "^30.0.1",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/sanitize-html": "^2.16.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "hoodiecrow-imap": "^3.3.1",
+    "js-yaml": "^5.6.0",
+    "jsdom": "^31.3.0",
     "node-api-headers": "1.9.0",
-    "playwright-core": "^1.62.1",
+    "playwright-core": "^1.66.0",
     "png-to-ico": "^3.0.2",
-    "selfsigned": "^5.5.0",
-    "sharp": "^0.35.5",
-    "smtp-server": "^3.19.16",
-    "tsx": "^4.23.15",
+    "sharp": "^0.35.6",
+    "smtp-server": "^3.21.12",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vite": "^8.2.1",
-    "vitest": "^4.1.11"
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "hoodiecrow-imap": {
-      "minimist": "^1.2.8"
+      "smtp-server": "$smtp-server"
     }
   },
   "build": {
@@ -149,9 +147,36 @@
       "category": "public.app-category.productivity",
       "darkModeSupport": true,
       "hardenedRuntime": true,
-      "extendInfo": { "NSUserNotificationAlertStyle": "alert", "NSAppleScriptEnabled": true, "OSAScriptingDefinition": "Aerio.sdef", "NSUserActivityTypes": ["com.apple.corespotlightitem"] },
-      "extraResources": [{ "from": "dist-native/apple-script.node", "to": "native/apple-script.node" }, { "from": "native/macos/Aerio.sdef", "to": "Aerio.sdef" }, { "from": "dist-native/spotlight.node", "to": "native/spotlight.node" }],
-      "protocols": [{ "name": "Aerio Spotlight", "schemes": ["aerio"] }],
+      "extendInfo": {
+        "NSUserNotificationAlertStyle": "alert",
+        "NSAppleScriptEnabled": true,
+        "OSAScriptingDefinition": "Aerio.sdef",
+        "NSUserActivityTypes": [
+          "com.apple.corespotlightitem"
+        ]
+      },
+      "extraResources": [
+        {
+          "from": "dist-native/apple-script.node",
+          "to": "native/apple-script.node"
+        },
+        {
+          "from": "native/macos/Aerio.sdef",
+          "to": "Aerio.sdef"
+        },
+        {
+          "from": "dist-native/spotlight.node",
+          "to": "native/spotlight.node"
+        }
+      ],
+      "protocols": [
+        {
+          "name": "Aerio Spotlight",
+          "schemes": [
+            "aerio"
+          ]
+        }
+      ],
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "target": [
         "dmg",

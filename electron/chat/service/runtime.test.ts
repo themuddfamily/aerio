@@ -5,7 +5,7 @@ import type { ChatStoredEvent } from '../projection'
 import { ChatServiceRuntime, type ChatServiceEvent } from './runtime'
 
 /**
- * Real matrix-js-sdk 43 clients with in-memory Rust crypto against the
+ * Real matrix-js-sdk 45 clients with in-memory Rust crypto against the
  * loopback fixture: encrypted send/receive between devices, transaction-ID
  * idempotency after a lost response, pagination, redaction, and interactive
  * SAS verification between two devices of the same user. This is fixture
