@@ -619,6 +619,18 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * Every body rendered by MessageHtml. Message markup must never draw outside
+ * its own box: layout containment makes this the containing block for fixed and
+ * absolute descendants, paint containment clips them to it, and isolation keeps
+ * their z-index from competing with the app. Wide content scrolls sideways.
+ */
+.message-html-content {
+  contain: layout paint;
+  isolation: isolate;
+  overflow-x: auto;
+}
+
 .mail-html img {
   max-width: 100%;
   height: auto;

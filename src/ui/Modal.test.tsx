@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Modal, { ModalShell } from './Modal'
 
@@ -145,6 +145,48 @@ describe('Modal', () => {
     secondChild.emit('beforeunload')
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Locked' })).toBeInTheDocument())
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('returns to the main window when its popout closes but the owner keeps it open', async () => {
+    const child = fakePopout()
+    const reopened = fakePopout()
+    vi.spyOn(window, 'open').mockReturnValueOnce(child as unknown as Window).mockReturnValueOnce(reopened as unknown as Window)
+    // Like a composer whose draft could not be saved: asked to close, it stays mounted.
+    const onClose = vi.fn()
+    render(<Modal title="Unsaved" onClose={onClose}><button>Retry save</button></Modal>)
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out Unsaved' }))
+    await waitFor(() => expect(child.document.body.textContent).toContain('Retry save'))
+    expect(screen.queryByRole('dialog', { name: 'Unsaved' })).not.toBeInTheDocument()
+
+    act(() => {
+      child.closed = true
+      child.emit('beforeunload')
+    })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(screen.getByRole('dialog', { name: 'Unsaved' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry save' })).toBeInTheDocument()
+    expect(child.document.body.textContent).not.toContain('Retry save')
+    expect(screen.getByRole('dialog')).not.toHaveClass('modal-popped-out')
+
+    // Docked again, it responds to the main window's keyboard and can be popped out afresh.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out Unsaved' }))
+    await waitFor(() => expect(reopened.document.body.textContent).toContain('Retry save'))
+  })
+
+  it('re-docks a kept-open modal whose popout disappears without beforeunload', async () => {
+    vi.useFakeTimers()
+    const child = fakePopout()
+    vi.spyOn(window, 'open').mockReturnValue(child as unknown as Window)
+    const onClose = vi.fn()
+    render(<Modal title="Vanished" onClose={onClose}>Body</Modal>)
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out Vanished' }))
+    expect(screen.queryByRole('dialog', { name: 'Vanished' })).not.toBeInTheDocument()
+    child.closed = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(screen.getByRole('dialog', { name: 'Vanished' })).toBeInTheDocument()
   })
 
   it('detects a popout that closes without beforeunload', async () => {

@@ -3,7 +3,7 @@ import {
   Plus, Repeat2, Search, Trash2
 } from 'lucide-react'
 import { addDays, addMonths, addWeeks, format, isBefore, isToday, parseISO } from 'date-fns'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Modal from '@/ui/Modal'
 import { uid } from '@shared/util/domain'
 import type { AppState, Task } from '@shared/types/types'
@@ -32,6 +32,18 @@ interface TasksViewProps {
 }
 
 const builtInLists = ['Today', 'This week', 'Someday']
+// Sidebar entries that are views, not lists; a list may not reuse their names.
+const reservedListNames = ['All tasks', 'Delegated tasks']
+const LIST_NAME_LIMIT = 80
+
+export function taskListNameError(name: string, lists: string[]): string | undefined {
+  const trimmed = name.trim()
+  if (!trimmed) return 'Enter a name for the list'
+  if (trimmed.length > LIST_NAME_LIMIT) return `Use ${LIST_NAME_LIMIT} characters or fewer`
+  const key = trimmed.toLowerCase()
+  if ([...lists, ...reservedListNames].some((item) => item.trim().toLowerCase() === key)) return `A list named “${trimmed}” already exists`
+  return undefined
+}
 
 function nextOccurrence(task: Task, now = new Date()) {
   const base = task.due ? parseISO(task.due) : now
@@ -137,6 +149,7 @@ export default function TasksView({ state, query, onChange, onToast, accounts = 
   const [showCompleted, setShowCompleted] = useState(true)
   const [editing, setEditing] = useState<Task | 'new' | null>(null)
   const [newTaskList, setNewTaskList] = useState<string>()
+  const [namingList, setNamingList] = useState(false)
   const lists = useMemo(() => [...builtInLists, ...Array.from(new Set(state.tasks
     .map((task) => task.listId.trim())
     .filter((item) => item && !builtInLists.includes(item))))].sort((a, b) => {
@@ -241,13 +254,7 @@ export default function TasksView({ state, query, onChange, onToast, accounts = 
               <span>{item}</span><em>{state.tasks.filter((task) => task.listId === item && !task.completed).length}</em>
             </button>
           ))}
-          <button className="sidebar-item" onClick={() => {
-            const name = window.prompt('Name this task list')?.trim()
-            if (!name) return
-            setList(name)
-            setNewTaskList(name)
-            setEditing('new')
-          }}><Plus size={17} /><span>New list</span></button>
+          <button className="sidebar-item" onClick={() => setNamingList(true)}><Plus size={17} /><span>New list</span></button>
         </div>
         {provider.accounts.length > 0 && <div className="sidebar-group"><span className="sidebar-label">{provider.accounts.some((account) => account.provider !== 'gmail') ? 'Connected tasks' : 'Google Tasks'}</span>
           {provider.accounts.map((account) => <div key={`${account.provider}:${account.accountId}`} className="provider-task-account"><span className="sidebar-label">{accounts.find((item) => item.id === account.accountId)?.email ?? account.name ?? taskAccountLabel(account.provider, account.recovered)}{account.archived && !account.recovered ? ' · Archived' : ''}</span>
@@ -323,9 +330,41 @@ export default function TasksView({ state, query, onChange, onToast, accounts = 
           }}
         />
       )}
+      {namingList && <NewTaskListDialog lists={lists} onClose={() => setNamingList(false)} onCreate={(name) => {
+        setNamingList(false)
+        setList(name)
+        setNewTaskList(name)
+        setEditing('new')
+      }} />}
       {icsPreview && <TaskIcsImportModal preview={icsPreview} localLists={lists} connectedLists={provider.lists.filter((item) => !item.readOnly)} defaultTarget={providerListId && provider.lists.some((item) => item.id === providerListId && !item.readOnly) ? `connected:${providerListId}` : `local:${list === 'All tasks' ? 'Today' : list}`} localTasks={state.tasks} newId={() => uid('task')} onLocalImport={(tasks) => onChange({ ...state, tasks })} onConnectedImport={setProvider} onToast={onToast} onClose={() => setIcsPreview(undefined)} />}
       {managingLists && <ProviderTaskLists snapshot={provider} accountId={managingLists} onSnapshot={setProvider} onToast={onToast} onClose={() => setManagingLists(undefined)} />}
     </div>
+  )
+}
+
+// A local list exists once a task is filed in it, so naming a list leads straight into its first task.
+function NewTaskListDialog({ lists, onClose, onCreate }: { lists: string[]; onClose(): void; onCreate(name: string): void }) {
+  const [name, setName] = useState('')
+  const [attempted, setAttempted] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const problem = taskListNameError(name, lists)
+  // An empty field is only called out after a failed attempt; a clash is shown as soon as it is typed.
+  const error = problem && (attempted || name.trim()) ? problem : undefined
+  return (
+    <Modal title="New list" subtitle="The list appears once its first task is saved." width="small" onClose={onClose}>
+      <form className="form-stack" noValidate onSubmit={(event) => {
+        event.preventDefault()
+        if (problem) { setAttempted(true); inputRef.current?.focus(); return }
+        onCreate(name.trim())
+      }}>
+        <label className="field-label">List name<input ref={inputRef} autoFocus value={name} maxLength={LIST_NAME_LIMIT} aria-invalid={Boolean(error)} aria-describedby={error ? 'new-task-list-error' : undefined} onChange={(event) => setName(event.target.value)} placeholder="e.g. Errands" /></label>
+        {error && <p id="new-task-list-error" role="alert" className="provider-task-error">{error}</p>}
+        <footer className="modal-footer">
+          <span className="spacer" /><button type="button" className="button ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="button primary">Create list</button>
+        </footer>
+      </form>
+    </Modal>
   )
 }
 

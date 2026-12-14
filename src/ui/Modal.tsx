@@ -87,8 +87,10 @@ export function ModalShell({
       handled = true
       if (popoutRef.current === popout) popoutRef.current = null
       if (dockingRef.current) return
+      // The window is gone. Return to the main window first: the owner may keep the
+      // modal open (a composer whose draft could not be saved), and it must stay visible.
+      setPopout(null)
       if (closeEnabledRef.current) onCloseRef.current()
-      else setPopout(null)
     }
     popout.addEventListener('beforeunload', handleClosed)
     const closedCheck = window.setInterval(() => { if (popout.closed) handleClosed() }, 250)

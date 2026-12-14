@@ -113,6 +113,38 @@ describe('MailMergeModal', () => {
     expect(screen.getByText('Your plan: Pro')).toBeInTheDocument()
   })
 
+  it('previews composed HTML without app classes, direct image loads, or unescaped recipient values', async () => {
+    const user = userEvent.setup()
+    const html = '<div class="modal-backdrop">Hi {{firstName}}</div><img alt="pixel" src="https://tracker.test/p.gif"><img alt="inline" src="data:image/png;base64,AAAA">'
+    render(<MailMergeModal accounts={accounts} message={{ ...message, html }} initialList={'email,first name\nada@example.com,<b class=toast>Ada</b>'} onClose={vi.fn()} onToast={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: /Preview/ }))
+    const preview = document.querySelector('.mail-merge-preview-body')!
+    expect(preview).toHaveClass('message-html-content')
+    expect(preview.querySelector('[class]')).toBeNull()
+    // A recipient value is text, never markup.
+    expect(preview.querySelector('b')).toBeNull()
+    expect(preview).toHaveTextContent('Hi <b class=toast>Ada</b>')
+    expect(within(preview as HTMLElement).getByAltText('pixel')).not.toHaveAttribute('src')
+    expect(within(preview as HTMLElement).getByAltText('inline')).toHaveAttribute('src', 'data:image/png;base64,AAAA')
+    // The only backdrop is the dialog's own.
+    expect(document.querySelectorAll('.modal-backdrop')).toHaveLength(1)
+  })
+
+  it('closes alone on Escape when opened from the composer', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<ContextMenuProvider><MailComposeModal accounts={accounts} onClose={onClose} onSent={vi.fn()} onToast={vi.fn()} /></ContextMenuProvider>)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'ada@example.com')
+    await user.click(screen.getByRole('button', { name: /Mail merge/ }))
+    expect(await screen.findByRole('dialog', { name: 'Mail merge' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mail merge' })).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog', { name: 'New message' })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    // Focus goes back to the composer control that opened the merge.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Mail merge/ })).toHaveFocus())
+  })
+
   it('starts from addresses typed into To and blocks an empty list', async () => {
     render(<MailMergeModal accounts={accounts} message={message} initialList="bad-address" onClose={vi.fn()} onToast={vi.fn()} />)
     expect(screen.getByLabelText('Recipient list')).toHaveValue('bad-address')
