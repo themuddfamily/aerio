@@ -65,9 +65,29 @@ export interface OAuthAuthorizeOptions {
   additionalScopes?: string[]
 }
 
+const UNREADABLE_SAVE_MESSAGE = 'Aerio couldn\'t read its saved credentials, so it didn\'t change them. Restart Aerio and try again.'
+const UNREADABLE_READ_MESSAGE = 'Aerio couldn\'t read its saved credentials. Restart Aerio and try again.'
+
+/**
+ * The vault file exists (or may exist) but could not be read, decrypted, or parsed. Nothing is
+ * written while this lasts, because a save would replace every stored account with the few held in memory.
+ */
+export class OAuthVaultUnreadableError extends Error {
+  constructor(message: string, readonly reason?: unknown) {
+    super(message)
+    this.name = 'OAuthVaultUnreadableError'
+  }
+}
+
+const emptyData = (): StoredOAuthData => ({ googleTokens: {}, googleCalendarWrite: {}, microsoftTokens: {}, imapAccounts: {} })
+
 export class OAuthVault {
-  private data: StoredOAuthData = { googleTokens: {}, googleCalendarWrite: {}, microsoftTokens: {}, imapAccounts: {} }
+  private data: StoredOAuthData = emptyData()
   private accessCache = new Map<string, { token: string; expiresAt: number }>()
+  /** True once memory is known to mirror the file: it was read, or it does not exist. */
+  private loaded = false
+  /** Why the file could not be read while memory does not mirror it. Saving is refused until a load succeeds. */
+  private loadFailure: { reason: unknown } | undefined
 
   constructor(private readonly path: string, private readonly builtIn: BuiltInOAuthClients = {}) {
     this.load()
@@ -80,8 +100,19 @@ export class OAuthVault {
   private load() {
     try {
       this.ensureEncryption()
-      const encrypted = Buffer.from(readFileSync(this.path, 'utf8'), 'base64')
+      let contents: string
+      try {
+        contents = readFileSync(this.path, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') throw error
+        // No vault file: nothing on disk can be lost, so memory is authoritative and saving is fine.
+        this.loaded = true
+        this.loadFailure = undefined
+        return
+      }
+      const encrypted = Buffer.from(contents, 'base64')
       const parsed = JSON.parse(safeStorage.decryptString(encrypted)) as StoredOAuthData & { config?: DesktopOAuthConfig; tokens?: Record<string, Credentials> }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The credential vault does not contain a credential record')
       this.data = {
         googleConfig: parsed.googleConfig ?? parsed.config,
         googleTokens: parsed.googleTokens ?? parsed.tokens ?? {},
@@ -92,14 +123,65 @@ export class OAuthVault {
         pop3Accounts: parsed.pop3Accounts ?? {},
         exchangeAccounts: parsed.exchangeAccounts ?? {}
       }
-    } catch {
+      this.loaded = true
+      this.loadFailure = undefined
+    } catch (error) {
       // Keep any credentials already held in memory. This also prevents a
       // transient read failure from replacing a valid vault with an empty one.
+      // After an earlier successful load, memory still holds every stored account,
+      // so saving stays safe. Otherwise the file holds accounts memory does not, and
+      // save() refuses to replace it until a load succeeds (a locked keyring, a
+      // failed decryption, or corrupt contents must never wipe the other accounts).
+      if (!this.loaded) this.loadFailure = { reason: error }
     }
+  }
+
+  /** True while the stored credentials could not be read and saving is refused. */
+  get unreadable() {
+    return this.loadFailure !== undefined
+  }
+
+  /**
+   * Called before a change is made in memory. Retries the read first, so a
+   * failure that has passed (for example a keyring unlocked since startup) heals without a restart.
+   */
+  private ensureWritable() {
+    this.ensureEncryption()
+    if (this.loadFailure) this.load()
+    if (this.loadFailure) throw new OAuthVaultUnreadableError(UNREADABLE_SAVE_MESSAGE, this.loadFailure.reason)
+  }
+
+  private missing(message: string) {
+    return this.loadFailure ? new OAuthVaultUnreadableError(UNREADABLE_READ_MESSAGE, this.loadFailure.reason) : new Error(message)
+  }
+
+  /**
+   * Explicit reset for a vault that stays unreadable (for example a profile copied from another
+   * computer). Call only after the user confirms: every account then needs to be connected again.
+   * The unreadable file is renamed, never deleted; the returned path is the preserved copy.
+   * Returns undefined when the vault turned out to be readable or absent, in which case nothing is reset.
+   */
+  discardUnreadable(): string | undefined {
+    this.ensureEncryption()
+    if (this.loadFailure) this.load()
+    if (!this.loadFailure) return undefined
+    let preserved: string | undefined = `${this.path}.unreadable-${Date.now()}`
+    try {
+      renameSync(this.path, preserved)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') throw error
+      preserved = undefined
+    }
+    this.data = emptyData()
+    this.accessCache.clear()
+    this.loaded = true
+    this.loadFailure = undefined
+    return preserved
   }
 
   private save() {
     this.ensureEncryption()
+    if (this.loadFailure) throw new OAuthVaultUnreadableError(UNREADABLE_SAVE_MESSAGE, this.loadFailure.reason)
     const encrypted = safeStorage.encryptString(JSON.stringify(this.data))
     const temporary = `${this.path}.partial`
     writeFileSync(temporary, encrypted.toString('base64'), { mode: 0o600 })
@@ -117,6 +199,7 @@ export class OAuthVault {
 
   importConfig(path: string) {
     if (this.builtIn.googleConfig) throw new Error('This Aerio build already includes its Google OAuth registration')
+    this.ensureWritable()
     this.data.googleConfig = parseDesktopOAuthConfig(JSON.parse(readFileSync(path, 'utf8')))
     this.save()
     return this.status()
@@ -144,6 +227,9 @@ export class OAuthVault {
   }
 
   async authorize(expected?: { accountId: string; email: string }, options: OAuthAuthorizeOptions = {}) {
+    this.config()
+    // Fail before the browser opens when the new grant could not be saved.
+    this.ensureWritable()
     const oauth = this.oauth()
     const { codeVerifier, codeChallenge } = await oauth.generateCodeVerifierAsync()
     const state = randomBytes(32).toString('base64url')
@@ -225,6 +311,7 @@ export class OAuthVault {
       const profile = await profileResponse.json() as { emailAddress: string }
       const accountId = createHash('sha256').update(profile.emailAddress.toLowerCase()).digest('hex').slice(0, 24)
       if (expected && expected.accountId !== accountId) throw new Error(`Sign in to ${expected.email}, not a different Google account`)
+      this.ensureWritable()
       this.data.googleTokens[accountId] = { ...result.tokens, ...exchangingClient.credentials }
       const grantedScopes = new Set((exchangingClient.credentials.scope ?? result.tokens.scope ?? '').split(/\s+/).filter(Boolean))
       this.data.googleCalendarWrite[accountId] = grantedScopes.has('https://www.googleapis.com/auth/calendar') ||
@@ -248,7 +335,7 @@ export class OAuthVault {
       this.load()
       credentials = this.data.googleTokens[accountId]
     }
-    if (!credentials) throw new Error('This account needs to be connected again')
+    if (!credentials) throw this.missing('This account needs to be connected again')
     const oauth = this.oauth()
     oauth.setCredentials(credentials)
     const result = await oauth.getAccessToken()
@@ -306,6 +393,7 @@ export class OAuthVault {
   configureMicrosoft(clientId: string) {
     if (this.builtIn.microsoftClientId) throw new Error('This Aerio build already includes its Microsoft OAuth registration')
     const value = parseMicrosoftClientId(clientId)
+    this.ensureWritable()
     this.data.microsoftConfig = { clientId: value }
     this.save()
     return this.microsoftStatus()
@@ -318,6 +406,7 @@ export class OAuthVault {
   async authorizeMicrosoft(expected?: { accountId: string; email: string }, options: OAuthAuthorizeOptions = {}) {
     const clientId = this.microsoftClientId()
     if (!clientId) throw new Error('Configure the Microsoft Entra application client ID first')
+    this.ensureWritable()
     const verifier = randomBytes(64).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const state = randomBytes(32).toString('base64url')
@@ -374,6 +463,7 @@ export class OAuthVault {
       if (!email) throw new Error('The Microsoft account does not expose a mailbox address')
       const accountId = createHash('sha256').update(`microsoft:${profile.id}`).digest('hex').slice(0, 24)
       if (expected && expected.accountId !== accountId) throw new Error(`Sign in to ${expected.email}, not a different Microsoft account`)
+      this.ensureWritable()
       this.data.microsoftTokens[accountId] = { accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + Number(token.expires_in ?? 3600) * 1_000, scope: token.scope }
       this.accessCache.set(accountId, { token: token.access_token, expiresAt: this.data.microsoftTokens[accountId].expiresAt })
       this.save()
@@ -392,7 +482,8 @@ export class OAuthVault {
       this.load()
       current = this.data.microsoftTokens[accountId]
     }
-    if (!clientId || !current) throw new Error('This Microsoft account needs to be connected again')
+    if (!clientId) throw new Error('This Microsoft account needs to be connected again')
+    if (!current) throw this.missing('This Microsoft account needs to be connected again')
     const response = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       // Refresh renews the granted permissions; added Tasks or mailbox-settings
@@ -458,6 +549,7 @@ export class OAuthVault {
   }
 
   storeImap(accountId: string, input: ImapAccountInput) {
+    this.ensureWritable()
     this.data.imapAccounts[accountId] = input
     this.save()
   }
@@ -468,7 +560,7 @@ export class OAuthVault {
       this.load()
       config = this.data.imapAccounts[accountId]
     }
-    if (!config) throw new Error('This mail account needs to be connected again')
+    if (!config) throw this.missing('This mail account needs to be connected again')
     return config
   }
 
@@ -488,6 +580,7 @@ export class OAuthVault {
   }
 
   storePop3(accountId: string, config: Pop3ConnectionConfig) {
+    this.ensureWritable()
     this.data.pop3Accounts = { ...(this.data.pop3Accounts ?? {}), [accountId]: config }
     this.save()
   }
@@ -506,6 +599,7 @@ export class OAuthVault {
 
   /** On-premises Exchange (EWS) settings with the password or token; see exchange/exchange-config.ts. */
   storeExchange(accountId: string, config: import('../../exchange/exchange-config').ExchangeAccountConfig) {
+    this.ensureWritable()
     this.data.exchangeAccounts = { ...this.data.exchangeAccounts, [accountId]: config }
     this.save()
   }
@@ -516,7 +610,7 @@ export class OAuthVault {
       this.load()
       config = this.data.exchangeAccounts?.[accountId]
     }
-    if (!config) throw new Error('This Exchange account needs to be connected again')
+    if (!config) throw this.missing('This Exchange account needs to be connected again')
     return config
   }
 
@@ -529,6 +623,8 @@ export class OAuthVault {
   }
 
   async remove(accountId: string) {
+    // One more attempt to read an unreadable vault, so the account's stored grant can be revoked and erased.
+    if (this.loadFailure) this.load()
     const credentials = this.data.googleTokens[accountId]
     if (credentials) {
       try {
@@ -546,6 +642,9 @@ export class OAuthVault {
     if (this.data.pop3Accounts) delete this.data.pop3Accounts[accountId]
     if (this.data.exchangeAccounts) delete this.data.exchangeAccounts[accountId]
     this.accessCache.delete(accountId)
+    // An unreadable vault is left untouched: memory holds none of its accounts, so writing
+    // would erase the others. Removing an account from Aerio still succeeds.
+    if (this.loadFailure) return
     this.save()
   }
 }

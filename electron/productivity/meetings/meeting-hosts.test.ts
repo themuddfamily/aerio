@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -210,6 +210,23 @@ describe('meeting-host OAuth vault', () => {
   it('refuses to store credentials without OS encryption', () => {
     const hosts = new MeetingHostVault(join(directory, 'meeting-host-vault.dat'), { storage: { ...storage, isEncryptionAvailable: () => false }, openExternal: async () => undefined })
     expect(() => hosts.configure('webex', webexClient.clientId, webexClient.clientSecret)).toThrow(/Secure credential storage is unavailable/)
+  })
+
+  it('keeps a copy of an unreadable vault instead of deleting or overwriting it', async () => {
+    const path = join(directory, 'meeting-host-vault.dat')
+    new MeetingHostVault(path, { storage, openExternal: async () => undefined }).configure('zoom', zoomClient.clientId, zoomClient.clientSecret)
+    const original = readFileSync(path, 'utf8')
+    const copies = () => readdirSync(directory).filter((name) => /^meeting-host-vault\.dat\.unreadable-\d+$/.test(name))
+    const hosts = new MeetingHostVault(path, { storage: { ...storage, decryptString: () => { throw new Error('keyring locked') } }, openExternal: async () => undefined })
+    expect(hosts.account('zoom')).toMatchObject({ configured: false })
+    expect(readFileSync(path, 'utf8')).toBe(original)
+    // Disconnecting leaves nothing to store, which used to delete the file outright.
+    await hosts.disconnect('zoom')
+    expect(copies()).toHaveLength(1)
+    expect(readFileSync(join(directory, copies()[0]), 'utf8')).toBe(original)
+    hosts.configure('webex', webexClient.clientId, webexClient.clientSecret)
+    expect(copies()).toHaveLength(1)
+    expect(readFileSync(join(directory, copies()[0]), 'utf8')).toBe(original)
   })
 
   it('reads build-time registrations in pairs', () => {

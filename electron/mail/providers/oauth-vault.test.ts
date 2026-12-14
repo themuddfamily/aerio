@@ -73,13 +73,13 @@ const mocks = vi.hoisted(() => {
     fs: {
       readFileSync: vi.fn((path: string) => {
         const value = files.get(path)
-        if (value === undefined) throw new Error('ENOENT')
+        if (value === undefined) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' })
         return value
       }),
       writeFileSync: vi.fn((path: string, value: string) => { files.set(path, value) }),
       renameSync: vi.fn((source: string, destination: string) => {
         const value = files.get(source)
-        if (value === undefined) throw new Error('ENOENT')
+        if (value === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
         files.set(destination, value)
         files.delete(source)
       })
@@ -308,6 +308,186 @@ describe('OAuthVault storage and configuration', () => {
     await expect(vault.credential('a', 'gmail')).resolves.toEqual({ type: 'oauth', accessToken: 'google-token' })
     await expect(vault.credential('b', 'microsoft')).resolves.toEqual({ type: 'oauth', accessToken: 'microsoft-token' })
     await expect(vault.credential('c', 'fastmail')).resolves.toEqual({ type: 'imap', config: imap })
+  })
+})
+
+describe('OAuthVault unreadable storage', () => {
+  const twoAccounts = () => stored({
+    googleTokens: { google1: { refresh_token: 'google-refresh' } },
+    microsoftTokens: { microsoft1: { accessToken: 'a', refreshToken: 'microsoft-refresh', expiresAt: 0 } },
+    imapAccounts: { 'imap-existing': imap }
+  })
+  const pop3 = { email: 'person@example.test', username: 'person', password: 'pop-secret', pop3Host: 'pop.example.test', pop3Port: 995, pop3Security: 'tls' as const, smtpHost: 'smtp.example.test', smtpPort: 465, smtpSecurity: 'tls' as const }
+  const refusal = /couldn't read its saved credentials, so it didn't change them\. Restart Aerio and try again\./
+  const realDecrypt = (value: Buffer) => value.toString().replace(/^encrypted:/, '')
+  const realRead = (path: string) => {
+    const value = mocks.files.get(path)
+    if (value === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    return value
+  }
+
+  beforeEach(() => {
+    mocks.files.clear()
+    mocks.oauthQueue.length = 0
+    mocks.oauthInstances.length = 0
+    mocks.servers.length = 0
+    mocks.setEncryptionAvailable(true)
+    mocks.setCallbackPlan()
+    mocks.setServerAddress({ port: 43123 })
+    mocks.setServerError()
+    mocks.shell.openExternal.mockClear()
+    mocks.safeStorage.encryptString.mockClear()
+    mocks.OAuth2Client.mockClear()
+    mocks.safeStorage.decryptString.mockReset().mockImplementation(realDecrypt)
+    mocks.fs.readFileSync.mockReset().mockImplementation(realRead)
+    mocks.fs.writeFileSync.mockClear()
+    mocks.fs.renameSync.mockClear()
+    vi.unstubAllGlobals()
+  })
+
+  afterEach(() => {
+    mocks.safeStorage.decryptString.mockReset().mockImplementation(realDecrypt)
+    mocks.fs.readFileSync.mockReset().mockImplementation(realRead)
+    vi.useRealTimers()
+  })
+
+  it('treats a missing vault file as empty and saves normally', () => {
+    const vault = new OAuthVault(vaultPath)
+    expect(vault.unreadable).toBe(false)
+    vault.storeImap('imap-1', imap)
+    expect(new OAuthVault(vaultPath).imapCredential('imap-1')).toMatchObject({ password: 'secret' })
+  })
+
+  it.each([
+    ['a failed decryption', () => { mocks.safeStorage.decryptString.mockImplementation(() => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.') }) }],
+    ['corrupt JSON', () => { mocks.files.set(vaultPath, Buffer.from('encrypted:{"googleTokens":').toString('base64')) }],
+    ['a non-object record', () => { mocks.files.set(vaultPath, stored(null)) }],
+    ['a read error other than a missing file', () => { mocks.fs.readFileSync.mockImplementation(() => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }) }) }]
+  ])('never overwrites the other accounts after %s', async (_name, breakIt) => {
+    mocks.files.set(vaultPath, twoAccounts())
+    breakIt()
+    const original = mocks.files.get(vaultPath)
+    const vault = new OAuthVault(vaultPath, { googleConfig, microsoftClientId })
+    expect(vault.unreadable).toBe(true)
+
+    expect(() => vault.storeImap('imap-new', imap)).toThrow(refusal)
+    expect(() => vault.storePop3('pop-new', pop3)).toThrow(refusal)
+    expect(() => vault.storeExchange('exchange-new', {} as never)).toThrow(refusal)
+    await expect(vault.authorize()).rejects.toThrow(refusal)
+    await expect(vault.authorizeMicrosoft()).rejects.toThrow(refusal)
+    // Nothing reached the browser, the encryptor, or the disk, and no half-made change stays in memory.
+    expect(mocks.shell.openExternal).not.toHaveBeenCalled()
+    expect(mocks.safeStorage.encryptString).not.toHaveBeenCalled()
+    expect(mocks.fs.writeFileSync).not.toHaveBeenCalled()
+    expect(mocks.fs.renameSync).not.toHaveBeenCalled()
+    expect(mocks.files.get(vaultPath)).toBe(original)
+    expect(privateData(vault).imapAccounts).toEqual({})
+
+    // Lookups explain the real problem instead of asking for every account to be reconnected.
+    expect(() => vault.imapCredential('imap-existing')).toThrow("Aerio couldn't read its saved credentials. Restart Aerio and try again.")
+    await expect(vault.accessToken('google1')).rejects.toThrow(/couldn't read its saved credentials/)
+    await expect(vault.microsoftAccessToken('microsoft1')).rejects.toThrow(/couldn't read its saved credentials/)
+
+    // Removing an account still succeeds, without touching the unreadable file.
+    await expect(vault.remove('imap-existing')).resolves.toBeUndefined()
+    expect(mocks.fs.writeFileSync).not.toHaveBeenCalled()
+    expect(mocks.files.get(vaultPath)).toBe(original)
+  })
+
+  it('refuses a user configuration change while the vault is unreadable', () => {
+    mocks.files.set(vaultPath, twoAccounts())
+    mocks.files.set('selected.json', '{"installed":{}}')
+    mocks.safeStorage.decryptString.mockImplementation(() => { throw new Error('locked') })
+    const vault = new OAuthVault(vaultPath)
+    expect(() => vault.importConfig('selected.json')).toThrow(refusal)
+    expect(() => vault.configureMicrosoft(microsoftClientId)).toThrow(refusal)
+    expect(vault.status().configured).toBe(false)
+    expect(vault.microsoftStatus().configured).toBe(false)
+    expect(mocks.fs.writeFileSync).not.toHaveBeenCalled()
+  })
+
+  it('recovers without a restart once the vault can be read again, keeping every account', () => {
+    mocks.files.set(vaultPath, twoAccounts())
+    mocks.safeStorage.decryptString.mockImplementationOnce(() => { throw new Error('keyring locked') })
+    const vault = new OAuthVault(vaultPath)
+    expect(vault.unreadable).toBe(true)
+    vault.storeImap('imap-new', imap)
+    expect(vault.unreadable).toBe(false)
+    const reopened = privateData(new OAuthVault(vaultPath))
+    expect(Object.keys(reopened.imapAccounts).sort()).toEqual(['imap-existing', 'imap-new'])
+    expect(reopened.googleTokens.google1.refresh_token).toBe('google-refresh')
+    expect(reopened.microsoftTokens.microsoft1.refreshToken).toBe('microsoft-refresh')
+  })
+
+  it('clears the failed state when a later lookup reads the vault', () => {
+    mocks.files.set(vaultPath, twoAccounts())
+    mocks.safeStorage.decryptString.mockImplementationOnce(() => { throw new Error('keyring locked') })
+    const vault = new OAuthVault(vaultPath)
+    expect(vault.imapCredential('imap-existing')).toMatchObject({ password: 'secret' })
+    expect(vault.unreadable).toBe(false)
+  })
+
+  it('does not overwrite a vault that secure storage could not open at startup', () => {
+    mocks.files.set(vaultPath, twoAccounts())
+    mocks.setEncryptionAvailable(false)
+    const vault = new OAuthVault(vaultPath)
+    expect(vault.unreadable).toBe(true)
+    expect(() => vault.storeImap('imap-new', imap)).toThrow('Secure credential storage is unavailable')
+    // The keyring unlocks: the stored accounts are read before anything is written.
+    mocks.setEncryptionAvailable(true)
+    vault.storeImap('imap-new', imap)
+    expect(Object.keys(privateData(new OAuthVault(vaultPath)).imapAccounts).sort()).toEqual(['imap-existing', 'imap-new'])
+  })
+
+  it('keeps credentials in memory and keeps saving when a later re-read fails transiently', () => {
+    mocks.files.set(vaultPath, twoAccounts())
+    const vault = new OAuthVault(vaultPath)
+    mocks.safeStorage.decryptString.mockImplementation(() => { throw new Error('transient') })
+    expect(() => vault.imapCredential('missing')).toThrow('needs to be connected again')
+    expect(vault.unreadable).toBe(false)
+    expect(vault.imapCredential('imap-existing')).toMatchObject({ password: 'secret' })
+    // Memory still mirrors the whole file, so this save loses nothing.
+    vault.storeImap('imap-new', imap)
+    mocks.safeStorage.decryptString.mockImplementation(realDecrypt)
+    const reopened = privateData(new OAuthVault(vaultPath))
+    expect(Object.keys(reopened.imapAccounts).sort()).toEqual(['imap-existing', 'imap-new'])
+    expect(reopened.googleTokens.google1.refresh_token).toBe('google-refresh')
+  })
+
+  it('keeps a copy of an unreadable vault when it is explicitly reset', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    mocks.files.set(vaultPath, twoAccounts())
+    const original = mocks.files.get(vaultPath)
+    mocks.safeStorage.decryptString.mockImplementation(() => { throw new Error('copied from another computer') })
+    const vault = new OAuthVault(vaultPath)
+    const preserved = vault.discardUnreadable()
+    expect(preserved).toBe(`${vaultPath}.unreadable-1700000000000`)
+    expect(mocks.files.get(preserved!)).toBe(original)
+    expect(mocks.files.has(vaultPath)).toBe(false)
+    expect(vault.unreadable).toBe(false)
+    mocks.safeStorage.decryptString.mockImplementation(realDecrypt)
+    vault.storeImap('imap-new', imap)
+    expect(Object.keys(privateData(new OAuthVault(vaultPath)).imapAccounts)).toEqual(['imap-new'])
+    expect(mocks.files.get(preserved!)).toBe(original)
+  })
+
+  it('resets nothing when the vault is readable, absent, or secure storage is unavailable', () => {
+    expect(new OAuthVault(vaultPath).discardUnreadable()).toBeUndefined()
+    mocks.files.set(vaultPath, twoAccounts())
+    const original = mocks.files.get(vaultPath)
+    expect(new OAuthVault(vaultPath).discardUnreadable()).toBeUndefined()
+
+    // A failure that has passed is retried first, so a readable vault is never set aside.
+    mocks.safeStorage.decryptString.mockImplementationOnce(() => { throw new Error('keyring locked') })
+    const healed = new OAuthVault(vaultPath)
+    expect(healed.discardUnreadable()).toBeUndefined()
+    expect(healed.imapCredential('imap-existing')).toMatchObject({ password: 'secret' })
+
+    mocks.setEncryptionAvailable(false)
+    expect(() => new OAuthVault(vaultPath).discardUnreadable()).toThrow('Secure credential storage is unavailable')
+    expect(mocks.fs.renameSync).not.toHaveBeenCalled()
+    expect(mocks.files.get(vaultPath)).toBe(original)
   })
 })
 

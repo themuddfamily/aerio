@@ -70,6 +70,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
 
 export class MeetingHostVault {
   private cache?: StoredData
+  private unreadable = false
   private readonly refreshing = new Map<MeetingHostProvider, Promise<string>>()
   private readonly fetch: typeof fetch
   private readonly now: () => number
@@ -89,12 +90,22 @@ export class MeetingHostVault {
     } catch {
       // Undecryptable (for example copied from another computer): treat as not connected.
       this.cache = {}
+      this.unreadable = true
     }
     return this.cache
   }
 
+  // An unreadable file is never overwritten or deleted: the first change after a failed read moves it
+  // aside, so its contents can still be recovered if the failure was temporary.
+  private preserveUnreadable() {
+    if (!this.unreadable) return
+    if (existsSync(this.path)) renameSync(this.path, `${this.path}.unreadable-${Date.now()}`)
+    this.unreadable = false
+  }
+
   private write(next: StoredData) {
     assertSecureCredentialStorage(this.options.storage)
+    this.preserveUnreadable()
     if (!Object.values(next).some(Boolean)) {
       rmSync(this.path, { force: true })
       this.cache = {}

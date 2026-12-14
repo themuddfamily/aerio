@@ -80,6 +80,7 @@ import {
   clampMailPollingInterval,
   mailPollingIntervalForProvider
 } from '../providers/polling-policy'
+import { PERMANENT_OPERATION_ATTEMPTS, classifyProviderFailure, permanentRetryDelayMs, syncFailureBackoffMs, transientRetryDelayMs } from './retry-policy'
 
 const port = parentPort!
 if (!port) throw new Error('The Aerio mail worker must run in a worker thread')
@@ -101,6 +102,13 @@ const openPgpRequests = new Map<string, { resolve: (value: string) => void; reje
 const nextRequestAt = new Map<string, number>()
 const draftQueues = new Map<string, Promise<unknown>>()
 const lastAutomaticSyncAt = new Map<string, number>()
+// Consecutive synchronization failures per account: background polling backs off until `retryAt`.
+const syncFailures = new Map<string, { count: number; retryAt: number }>()
+// Accounts whose queued changes wait after a transient provider failure, so later changes keep their order.
+const operationHoldUntil = new Map<string, number>()
+// Runs of an operation that ended in a transient or sign-in failure; these do not count as attempts.
+const operationDeferrals = new Map<string, number>()
+const OPERATION_AUTH_RECHECK_MS = 15_000
 let pollingIntervalMs = BACKGROUND_MAIL_POLL_INTERVAL_MS
 let lastReplyWatchPassAt = 0
 const REPLY_WATCH_INTERVAL_MS = 15_000
@@ -120,9 +128,17 @@ function pollAccounts() {
   for (const account of database.listAccounts().filter((item) => !item.archived && item.syncEnabled && item.status !== 'needs-auth' && item.status !== 'paused' && !paused.has(item.id))) {
     const cadence = mailPollingIntervalForProvider(pollingIntervalMs, account.provider)
     if (now - (lastAutomaticSyncAt.get(account.id) ?? 0) < cadence) continue
+    // An account that keeps failing is polled with capped exponential backoff; healthy accounts have no entry.
+    if (now < (syncFailures.get(account.id)?.retryAt ?? 0)) continue
     lastAutomaticSyncAt.set(account.id, now)
     void syncAccount(account.id)
   }
+}
+
+/** A manual sync, resume, or reconnect: the account is polled normally again and its queued changes may retry. */
+function clearAccountBackoff(accountId: string) {
+  syncFailures.delete(accountId)
+  operationHoldUntil.delete(accountId)
 }
 
 function schedulePolling(intervalMs: number) {
@@ -960,7 +976,10 @@ async function syncAccount(accountId: string, forceFull = false) {
     else if (forceFull || !database.getAccountHistory(accountId)) await downloadInventory(accountId)
     else await incrementalSync(accountId)
     if (database?.offline) offline().maintain(accountId)
+    syncFailures.delete(accountId)
   } catch (error) {
+    // The account can be disconnected while its sync is in flight; there is then nothing left to record against.
+    if (!database.getAccount(accountId)) { syncFailures.delete(accountId); return }
     const message = error instanceof Error ? error.message : String(error)
     const current = database.getSyncProgress(accountId)[0]
     if (paused.has(accountId) && current?.pausedReason === 'disk') {
@@ -969,6 +988,12 @@ async function syncAccount(accountId: string, forceFull = false) {
       return
     }
     const auth = isAuthenticationError(error)
+    // Accounts waiting for sign-in are not polled at all; any other failure backs the polling off.
+    if (auth) syncFailures.delete(accountId)
+    else {
+      const count = (syncFailures.get(accountId)?.count ?? 0) + 1
+      syncFailures.set(accountId, { count, retryAt: Date.now() + syncFailureBackoffMs(count) })
+    }
     database.setAccountStatus(accountId, auth ? 'needs-auth' : 'error', message)
     progress(accountId, 'error', message)
     emit({ type: 'accounts-changed', payload: database.listAccounts() })
@@ -1026,7 +1051,28 @@ async function runOperations() {
     emit({ type: 'operation', payload: { id: done.id, accountId: done.accountId, kind: done.kind as MailActionKind, status: 'succeeded' } })
   }
   if (!online) return
-  for (const row of database.dueOperations()) {
+  const db = database
+  // Unsupported providers retain local-only pins; verified IMAP keyword pins use the durable queue.
+  // An automatic-archive removal (E31) is a real server change even for POP3, so it is never completed locally.
+  const completesLocally = (row: Record<string, unknown>) => {
+    const provider = db.getAccount(String(row.account_id))?.provider
+    return (mailProviderKeepsFoldersLocally(provider) && !row.archive_removal) || (isPinMailAction(String(row.kind)) && provider !== 'imap')
+  }
+  // Changes for an account that needs reconnecting, or that is backing off after a transient failure, stay
+  // queued with the local change kept and without using an attempt. Their due time moves (synchronously,
+  // before any provider request) so they do not crowd other accounts out of the due batch.
+  const due = database.dueOperations().filter((row) => {
+    if (completesLocally(row)) return true
+    const accountId = String(row.account_id)
+    const account = db.getAccount(accountId)
+    const holdMs = (operationHoldUntil.get(accountId) ?? 0) - Date.now()
+    if (holdMs <= 0) operationHoldUntil.delete(accountId)
+    const waitMs = account?.status === 'needs-auth' ? OPERATION_AUTH_RECHECK_MS : holdMs
+    if (waitMs <= 0) return true
+    db.rescheduleOperation(String(row.id), row.error ? String(row.error) : account?.status === 'needs-auth' ? (account.error ?? 'Reconnect this account to send this change') : 'Waiting to retry after a temporary provider failure', waitMs)
+    return false
+  })
+  for (const row of due) {
     const id = String(row.id)
     const accountId = String(row.account_id)
     const kind = String(row.kind) as MailActionKind
@@ -1034,15 +1080,15 @@ async function runOperations() {
     const labelId = row.label_id ? String(row.label_id) : undefined
     // Duplicate cleanup trashes single messages; every other operation covers whole conversations.
     const messageIds = row.message_ids_json ? JSON.parse(String(row.message_ids_json)) as string[] : undefined
-    // Unsupported providers retain local-only pins; verified IMAP keyword pins use the durable queue.
-    // An automatic-archive removal (E31) is a real server change even for POP3, so it is never completed locally.
-    if ((mailProviderKeepsFoldersLocally(database.getAccount(accountId)?.provider) && !row.archive_removal) || (isPinMailAction(kind) && database.getAccount(accountId)?.provider !== 'imap')) {
+    if (completesLocally(row)) {
       database.updateOperation(id, 'succeeded')
       emit({ type: 'operation', payload: { id, accountId, kind, status: 'succeeded' } })
       continue
     }
     // A POP3 maildrop admits one session: the removal waits for a running mail check without using up an attempt.
     if (row.archive_removal && database.getAccount(accountId)?.provider === 'pop3' && pop3Service().busy(accountId)) continue
+    // An earlier change of this pass just failed for this account: later ones wait their turn (parked on the next pass).
+    if ((operationHoldUntil.get(accountId) ?? 0) > Date.now() || database.getAccount(accountId)?.status === 'needs-auth') continue
     database.updateOperation(id, 'running')
     emit({ type: 'operation', payload: { id, accountId, kind, status: 'running' } })
     try {
@@ -1103,18 +1149,48 @@ async function runOperations() {
         }
       }
       database.updateOperation(id, 'succeeded')
+      operationDeferrals.delete(id)
       if (isPinMailAction(kind)) { database.reconcileImapPins(accountId); emit({ type: 'mail-changed', payload: { accountId, threadIds } }) }
       emit({ type: 'operation', payload: { id, accountId, kind, status: 'succeeded' } })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      const attempts = database.operationAttempts(id)
-      if (attempts < 5) {
-        database.rescheduleOperation(id, message, Math.min(5 * 60_000, (2 ** attempts) * 2_000))
+      const failure = classifyProviderFailure(error)
+      const account = database.getAccount(accountId)
+      // Gmail answers 404/410 only when the conversation or message itself is gone, which is what a removal
+      // wanted. Limited to one target: with several, the other requests of the batch are unconfirmed.
+      const removal = kind === 'trash' || kind === 'archive' || (kind === 'move' && labelId === 'TRASH')
+      if (failure.gone && removal && (account?.provider ?? 'gmail') === 'gmail' && (messageIds?.length ?? threadIds.length) === 1) {
+        database.updateOperation(id, 'succeeded')
+        operationDeferrals.delete(id)
+        emit({ type: 'operation', payload: { id, accountId, kind, status: 'succeeded' } })
+      } else if (failure.kind === 'transient') {
+        // Network trouble, throttling, or a provider outage: the local change is kept and the change retries
+        // for as long as it takes. The stored attempt count only paces the backoff.
+        operationDeferrals.set(id, (operationDeferrals.get(id) ?? 0) + 1)
+        const delay = transientRetryDelayMs(database.operationAttempts(id), failure.retryAfterMs)
+        database.rescheduleOperation(id, message, delay)
+        operationHoldUntil.set(accountId, Date.now() + delay)
+        emit({ type: 'operation', payload: { id, accountId, kind, status: 'queued', error: message } })
+      } else if (failure.kind === 'auth' && account && !account.archived) {
+        // The change waits, with the local change kept, until the account is reconnected.
+        operationDeferrals.set(id, (operationDeferrals.get(id) ?? 0) + 1)
+        database.rescheduleOperation(id, message, OPERATION_AUTH_RECHECK_MS)
+        if (account.status !== 'needs-auth') {
+          database.setAccountStatus(accountId, 'needs-auth', message)
+          emit({ type: 'accounts-changed', payload: database.listAccounts() })
+        }
         emit({ type: 'operation', payload: { id, accountId, kind, status: 'queued', error: message } })
       } else {
-        database.restoreOperationSnapshot(id, 'failed', message)
-        emit({ type: 'operation', payload: { id, accountId, kind, status: 'failed', error: message } })
-        emit({ type: 'mail-changed', payload: { accountId, threadIds } })
+        const attempts = Math.max(0, database.operationAttempts(id) - (operationDeferrals.get(id) ?? 0))
+        if (attempts < PERMANENT_OPERATION_ATTEMPTS) {
+          database.rescheduleOperation(id, message, permanentRetryDelayMs(attempts))
+          emit({ type: 'operation', payload: { id, accountId, kind, status: 'queued', error: message } })
+        } else {
+          operationDeferrals.delete(id)
+          database.restoreOperationSnapshot(id, 'failed', message)
+          emit({ type: 'operation', payload: { id, accountId, kind, status: 'failed', error: message } })
+          emit({ type: 'mail-changed', payload: { accountId, threadIds } })
+        }
       }
     }
   }
@@ -1697,6 +1773,9 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
     // A download cut off by a crash leaves only a temporary file; the message stays queued and downloads again (E36).
     if (database.offline) removePartialDownloads(contentPath)
     mailboxOwnerInstance = undefined
+    syncFailures.clear()
+    operationHoldUntil.clear()
+    operationDeferrals.clear()
     // Imports that were queued (not running) when Aerio closed continue now;
     // interrupted ones wait for the user to resume them.
     if (database.localMail?.nextQueuedJob()) void importService().pump()
@@ -1726,6 +1805,7 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
   if (command.type === 'accounts:list') return database.listAccounts()
   if (command.type === 'accounts:upsert') {
     database.upsertAccount(command.payload)
+    clearAccountBackoff(command.payload.id)
     attachmentIndexer?.resumeAccount(command.payload.id)
     emit({ type: 'accounts-changed', payload: database.listAccounts() })
     return command.payload
@@ -1742,6 +1822,8 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
     }
     else if (account.provider === 'exchange') await (await exchangeClientFor(account.id)).probe()
     else await (await imapClientFor(account.id)).verify()
+    // The credentials work (reconnect verifies before it synchronizes): stop backing off.
+    clearAccountBackoff(account.id)
     return
   }
   if (command.type === 'accounts:disconnect') {
@@ -1918,6 +2000,7 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
     const updated = database.updateAccountSettings(command.payload)
     if (updated.syncEnabled) {
       paused.delete(updated.id)
+      clearAccountBackoff(updated.id)
       if (updated.status === 'paused') database.setAccountStatus(updated.id, 'syncing')
       void syncAccount(updated.id)
     } else {
@@ -2046,7 +2129,7 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
     const accounts = command.payload.accountId
       ? database.listAccounts().filter((item) => item.id === command.payload.accountId)
       : database.listAccounts().filter((item) => !item.archived && item.provider !== 'local')
-    for (const account of accounts) void syncAccount(account.id)
+    for (const account of accounts) { clearAccountBackoff(account.id); void syncAccount(account.id) }
     return
   }
   if (command.type === 'sync:pause') {
@@ -2057,6 +2140,7 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
   }
   if (command.type === 'sync:resume') {
     paused.delete(command.payload.accountId)
+    clearAccountBackoff(command.payload.accountId)
     database.setAccountStatus(command.payload.accountId, 'syncing')
     void syncAccount(command.payload.accountId)
     return
@@ -2081,6 +2165,7 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
     if (account.provider === 'pop3') throw new Error('POP3 mail lives on this computer once downloaded, and Aerio downloads each message only once, so there is nothing to rebuild')
     if (!account.syncEnabled) throw new Error('Enable synchronization for this account before rebuilding it')
     paused.delete(account.id)
+    clearAccountBackoff(account.id)
     database.resetForFullSync(account.id)
     void syncAccount(account.id, true)
     return
@@ -2136,8 +2221,11 @@ async function handle(command: MailWorkerCommand): Promise<MailWorkerResult> {
   if (command.type === 'archive:cancel') return archiveService().cancel(command.payload.jobId)
   if (command.type === 'archive:items') return archiveService().items(command.payload.jobId)
   if (command.type === 'network') {
+    const reconnected = command.payload.online && !online
     online = command.payload.online
     emit({ type: 'connectivity', payload: { online } })
+    // The connection came back: failing accounts are tried again now, not after their backoff.
+    if (reconnected) { syncFailures.clear(); operationHoldUntil.clear() }
     if (online) {
       void processOperations()
       pollAccounts()

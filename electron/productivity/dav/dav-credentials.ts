@@ -14,6 +14,7 @@ export interface DavSecretStorage {
 
 export class DavCredentialVault {
   private cache?: Record<string, string>
+  private unreadable = false
 
   constructor(private readonly path: string, private readonly storage: DavSecretStorage) {}
 
@@ -27,12 +28,22 @@ export class DavCredentialVault {
     } catch {
       // Undecryptable (for example copied from another computer): treat as no saved passwords.
       this.cache = {}
+      this.unreadable = true
     }
     return this.cache
   }
 
+  // An unreadable file is never overwritten or deleted: the first change after a failed read moves it
+  // aside, so its contents can still be recovered if the failure was temporary.
+  private preserveUnreadable() {
+    if (!this.unreadable) return
+    if (existsSync(this.path)) renameSync(this.path, `${this.path}.unreadable-${Date.now()}`)
+    this.unreadable = false
+  }
+
   private write(next: Record<string, string>) {
     assertSecureCredentialStorage(this.storage)
+    this.preserveUnreadable()
     const temporary = `${this.path}.partial`
     writeFileSync(temporary, this.storage.encryptString(JSON.stringify(next)).toString('base64'), { mode: 0o600 })
     renameSync(temporary, this.path)
@@ -59,6 +70,7 @@ export class DavCredentialVault {
     delete current[accountId]
     if (Object.keys(current).length) this.write(current)
     else {
+      this.preserveUnreadable()
       rmSync(this.path, { force: true })
       this.cache = {}
     }

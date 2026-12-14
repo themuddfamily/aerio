@@ -1832,6 +1832,205 @@ describe('mail worker protocol routing', { concurrent: false }, () => {
     mocks.db.getAccount.mockReturnValue(mocks.account); mocks.setCredential({ type: 'oauth', accessToken: 'token' })
   })
 
+  it('keeps transient provider failures queued without reverting, and holds later changes of the account in order', async () => {
+    const { GmailApiError } = await import('../providers/gmail-client')
+    const op = (id: string, kind = 'star', threads = '["thread-1"]') => ({ id, account_id: 'account-1', kind, thread_ids_json: threads, label_id: null })
+    const releaseHolds = async () => { await request({ type: 'network', payload: { online: false } }); await request({ type: 'network', payload: { online: true } }) }
+    mocks.db.getAccount.mockReturnValue(mocks.account)
+    mocks.db.listAccounts.mockReturnValue([mocks.account])
+    await releaseHolds()
+    mocks.db.restoreOperationSnapshot.mockClear()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      // Far past the five attempts a permanent failure gets: a network failure never restores the snapshot.
+      mocks.gmail.modifyThreads.mockRejectedValueOnce(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) }))
+      mocks.db.operationAttempts.mockReturnValueOnce(40)
+      mocks.db.dueOperations.mockReturnValueOnce([op('net'), op('second')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('net', 'fetch failed', 5 * 60_000))
+      expect(mocks.posted).toContainEqual(expect.objectContaining({ kind: 'event', event: { type: 'operation', payload: { id: 'net', accountId: 'account-1', kind: 'star', status: 'queued', error: 'fetch failed' } } }))
+      expect(mocks.db.updateOperation).not.toHaveBeenCalledWith('second', 'running')
+
+      // While the account backs off, its other due changes are parked without using an attempt.
+      mocks.db.dueOperations.mockReturnValueOnce([op('second')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('second', 'Waiting to retry after a temporary provider failure', expect.any(Number)))
+      const parked = mocks.db.rescheduleOperation.mock.calls.find(([id]: unknown[]) => id === 'second')?.[2] as number
+      expect(parked).toBeGreaterThan(0)
+      expect(parked).toBeLessThanOrEqual(5 * 60_000)
+      expect(mocks.db.updateOperation).not.toHaveBeenCalledWith('second', 'running')
+
+      // Connectivity returning releases the hold.
+      await releaseHolds()
+      mocks.db.dueOperations.mockReturnValueOnce([op('second')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.updateOperation).toHaveBeenCalledWith('second', 'succeeded'))
+
+      // A provider-requested wait longer than the backoff is honoured; 5xx and 429 are transient.
+      mocks.gmail.modifyThreads.mockRejectedValueOnce(Object.assign(new GmailApiError('rate limited', 429), { retryAfterMs: 10 * 60_000 }))
+      mocks.db.operationAttempts.mockReturnValueOnce(1)
+      mocks.db.dueOperations.mockReturnValueOnce([op('throttled')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('throttled', 'rate limited', 10 * 60_000))
+      await releaseHolds()
+
+      // Runs that ended in a transient failure do not count against a later permanent failure.
+      mocks.gmail.modifyThreads.mockRejectedValueOnce(new GmailApiError('backend error', 503))
+      mocks.db.operationAttempts.mockReturnValueOnce(4)
+      mocks.db.dueOperations.mockReturnValueOnce([op('mixed')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('mixed', 'backend error', 32_000))
+      await releaseHolds()
+      mocks.gmail.modifyThreads.mockRejectedValueOnce(new GmailApiError('Invalid label', 400))
+      mocks.db.operationAttempts.mockReturnValueOnce(5)
+      mocks.db.dueOperations.mockReturnValueOnce([op('mixed')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('mixed', 'Invalid label', 32_000))
+      expect(mocks.db.restoreOperationSnapshot).not.toHaveBeenCalled()
+
+      // A permanent 4xx still restores the local change once its attempts are used up.
+      mocks.gmail.modifyThreads.mockRejectedValueOnce(new GmailApiError('Invalid label', 400))
+      mocks.db.operationAttempts.mockReturnValueOnce(6)
+      mocks.db.dueOperations.mockReturnValueOnce([op('mixed')]).mockReturnValue([])
+      await request({ type: 'network', payload: { online: true } })
+      await vi.waitFor(() => expect(mocks.db.restoreOperationSnapshot).toHaveBeenCalledWith('mixed', 'failed', 'Invalid label'))
+    } finally {
+      random.mockRestore()
+    }
+  })
+
+  it('pauses queued changes on authentication failures until the account is reconnected', async () => {
+    const { GmailApiError } = await import('../providers/gmail-client')
+    const op = (id: string) => ({ id, account_id: 'account-1', kind: 'archive', thread_ids_json: '["thread-1"]', label_id: null })
+    mocks.db.getAccount.mockReturnValue(mocks.account)
+    mocks.db.listAccounts.mockReturnValue([mocks.account])
+    mocks.db.restoreOperationSnapshot.mockClear()
+    mocks.db.rescheduleOperation.mockClear()
+    mocks.db.updateOperation.mockClear()
+
+    mocks.gmail.modifyThreads.mockRejectedValueOnce(new GmailApiError('Invalid Credentials', 401))
+    mocks.db.operationAttempts.mockReturnValue(9)
+    mocks.db.dueOperations.mockReturnValueOnce([op('auth-op')]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('auth-op', 'Invalid Credentials', 15_000))
+    expect(mocks.db.setAccountStatus).toHaveBeenCalledWith('account-1', 'needs-auth', 'Invalid Credentials')
+    expect(mocks.db.restoreOperationSnapshot).not.toHaveBeenCalled()
+
+    // While the account needs reconnecting, the change is parked: no provider request and no attempt used.
+    const waiting = { ...mocks.account, status: 'needs-auth', error: 'Invalid Credentials' }
+    mocks.db.getAccount.mockReturnValue(waiting)
+    mocks.db.updateOperation.mockClear()
+    mocks.db.rescheduleOperation.mockClear()
+    mocks.gmail.modifyThreads.mockClear()
+    mocks.db.dueOperations.mockReturnValueOnce([{ ...op('auth-op'), error: 'Invalid Credentials' }, op('auth-later')]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('auth-later', 'Invalid Credentials', 15_000))
+    expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('auth-op', 'Invalid Credentials', 15_000)
+    expect(mocks.db.updateOperation).not.toHaveBeenCalled()
+    expect(mocks.gmail.modifyThreads).not.toHaveBeenCalled()
+
+    // Reconnected: the same change is sent, and the earlier sign-in failure did not use up its attempts.
+    mocks.db.getAccount.mockReturnValue(mocks.account)
+    mocks.db.dueOperations.mockReturnValueOnce([op('auth-op')]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.updateOperation).toHaveBeenCalledWith('auth-op', 'succeeded'))
+    expect(mocks.db.restoreOperationSnapshot).not.toHaveBeenCalled()
+    mocks.db.operationAttempts.mockReturnValue(0)
+  })
+
+  it('counts a Gmail removal of an already-missing conversation as done, but only for a single target', async () => {
+    const { GmailApiError } = await import('../providers/gmail-client')
+    mocks.db.getAccount.mockReturnValue(mocks.account)
+    mocks.db.updateOperation.mockClear()
+    mocks.db.rescheduleOperation.mockClear()
+    mocks.db.restoreOperationSnapshot.mockClear()
+    mocks.db.operationAttempts.mockReturnValue(1)
+
+    mocks.gmail.trashThreads.mockRejectedValueOnce(new GmailApiError('Requested entity was not found.', 404))
+    mocks.db.dueOperations.mockReturnValueOnce([{ id: 'gone-trash', account_id: 'account-1', kind: 'trash', thread_ids_json: '["thread-1"]', label_id: null }]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.updateOperation).toHaveBeenCalledWith('gone-trash', 'succeeded'))
+    expect(mocks.db.rescheduleOperation).not.toHaveBeenCalled()
+
+    // Several conversations: the rest of the batch is unconfirmed, so this stays an ordinary failure.
+    mocks.gmail.trashThreads.mockRejectedValueOnce(new GmailApiError('Requested entity was not found.', 404))
+    mocks.db.dueOperations.mockReturnValueOnce([{ id: 'gone-many', account_id: 'account-1', kind: 'trash', thread_ids_json: '["thread-1","thread-2"]', label_id: null }]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('gone-many', 'Requested entity was not found.', 4_000))
+
+    // A flag change on a missing conversation did not happen.
+    mocks.gmail.modifyThreads.mockRejectedValueOnce(new GmailApiError('Requested entity was not found.', 404))
+    mocks.db.dueOperations.mockReturnValueOnce([{ id: 'gone-star', account_id: 'account-1', kind: 'star', thread_ids_json: '["thread-1"]', label_id: null }]).mockReturnValue([])
+    await request({ type: 'network', payload: { online: true } })
+    await vi.waitFor(() => expect(mocks.db.rescheduleOperation).toHaveBeenCalledWith('gone-star', 'Requested entity was not found.', 4_000))
+    expect(mocks.db.updateOperation).not.toHaveBeenCalledWith('gone-star', 'succeeded')
+    expect(mocks.db.restoreOperationSnapshot).not.toHaveBeenCalled()
+    mocks.db.operationAttempts.mockReturnValue(0)
+  })
+
+  it('backs off background polling of an account whose synchronization keeps failing, and resets on reconnect', async () => {
+    mocks.setCredential({ type: 'oauth', accessToken: 'token' })
+    mocks.db.getAccount.mockReturnValue(mocks.account)
+    mocks.db.listAccounts.mockReturnValue([mocks.account])
+    mocks.db.getAccountHistory.mockReturnValue(undefined)
+    mocks.db.getSyncProgress.mockReturnValue([])
+    const syncStarts = () => mocks.db.setAccountStatus.mock.calls.filter(([id, status]: unknown[]) => id === 'account-1' && status === 'syncing').length
+    const syncErrors = () => mocks.db.setAccountStatus.mock.calls.filter(([id, status, error]: unknown[]) => id === 'account-1' && status === 'error' && error === 'server exploded').length
+    const poll = () => request({ type: 'polling', payload: { intervalMs: 15_000, immediate: true } })
+    const start = Date.now() + 120_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      mocks.db.setAccountStatus.mockClear()
+      mocks.gmail.getProfile.mockRejectedValueOnce(new Error('server exploded'))
+      await request({ type: 'sync:start', payload: { accountId: 'account-1' } })
+      await vi.waitFor(() => expect(syncErrors()).toBe(1))
+      await vi.waitFor(async () => { await Promise.resolve(); expect(syncStarts()).toBe(1) })
+
+      // First failure: 30 s. The 15 s Gmail cadence alone would have polled again here.
+      clock.mockReturnValue(start + 20_000)
+      await poll()
+      expect(syncStarts()).toBe(1)
+
+      mocks.gmail.getProfile.mockRejectedValueOnce(new Error('server exploded'))
+      clock.mockReturnValue(start + 31_000)
+      await poll()
+      expect(syncStarts()).toBe(2)
+      await vi.waitFor(() => expect(syncErrors()).toBe(2))
+
+      // Second consecutive failure: 60 s from the failure.
+      clock.mockReturnValue(start + 80_000)
+      await poll()
+      expect(syncStarts()).toBe(2)
+
+      // Reconnecting verifies the account, which clears the backoff.
+      await expect(request({ type: 'accounts:verify', payload: { accountId: 'account-1' } })).resolves.toMatchObject({ result: undefined })
+      mocks.gmail.getProfile.mockRejectedValueOnce(new Error('server exploded'))
+      await poll()
+      expect(syncStarts()).toBe(3)
+      await vi.waitFor(() => expect(syncErrors()).toBe(3))
+
+      // A manual "Sync now" always runs and starts the backoff over.
+      clock.mockReturnValue(start + 81_000)
+      mocks.gmail.getProfile.mockRejectedValueOnce(new Error('server exploded'))
+      await request({ type: 'sync:start', payload: { accountId: 'account-1' } })
+      expect(syncStarts()).toBe(4)
+      await vi.waitFor(() => expect(syncErrors()).toBe(4))
+      clock.mockReturnValue(start + 81_000 + 29_000)
+      await poll()
+      expect(syncStarts()).toBe(4)
+      mocks.gmail.getProfile.mockRejectedValueOnce(new Error('server exploded'))
+      clock.mockReturnValue(start + 81_000 + 31_000)
+      await poll()
+      expect(syncStarts()).toBe(5)
+      await vi.waitFor(() => expect(syncErrors()).toBe(5))
+    } finally {
+      clock.mockRestore()
+      random.mockRestore()
+      await request({ type: 'sync:pause', payload: { accountId: 'account-1' } })
+    }
+  })
+
   it('shuts down cleanly', async () => {
     // Touch the import service so shutdown has a running service to halt.
     await request({ type: 'import:list' })
