@@ -4,7 +4,7 @@ import {
   type DelegateFolderPermission,
   type MailboxDelegate,
   type MeetingRequestDelivery
-} from '../../src/mailbox-owner-types'
+} from '@shared/types/mailbox-owner-types'
 import { EwsError, type EwsClient } from './ews-client'
 import { element, escapeXml, m, t, text, tText, type XmlElement } from './ews-xml'
 

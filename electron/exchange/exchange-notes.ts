@@ -1,10 +1,10 @@
-import type { XmlElement } from '../productivity/dav-xml'
+import type { XmlElement } from '../productivity/dav/dav-xml'
 import {
   attachmentIdFor, changedFields, inlinePicture, normalizeServerBody, NoteAuthError, NoteConflictError, noteHtmlForServer, NoteMissingError,
   NoteRejectedError, NoteTransientError, titleFromBody, type AttachmentReader, type DiscoveredNoteFolder, type NotePullResult, type NotesAdapter,
   type RemoteNote, type RemoteNoteAttachment
-} from '../productivity/server-notes-adapter'
-import type { NoteDraft, ServerNoteCopy, ServerNoteFolderRecord, StoredNoteFields } from '../productivity/server-notes-store'
+} from '../productivity/notes/server-notes-adapter'
+import type { NoteDraft, ServerNoteCopy, ServerNoteFolderRecord, StoredNoteFields } from '../productivity/notes/server-notes-store'
 import { deleteItemField, EwsClient, EwsError, setItemField, TRANSIENT_CODES } from './ews-client'
 import { EwsAuthError, EwsHttpError, EwsNetworkError } from './ews-transport'
 import { attr, element, m, readItemId, t, tBool, tNumber, ts, tText, xmlText } from './ews-xml'

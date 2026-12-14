@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { MailDatabase } from './database'
-import type { DelegateTaskInput, DelegatedTask, DelegationChange, DelegationReply } from '../../src/task-delegation-types'
-import { isCompleteMailAddress } from '../../src/lib/mail-address'
-import { parseTaskItip, taskItip, taskStamp, validTaskDate, type TaskItip } from '../../src/lib/task-delegation-itip'
-import type { CalendarMimeInput } from './mime-builder'
+import type { MailDatabase } from './store/database'
+import type { DelegateTaskInput, DelegatedTask, DelegationChange, DelegationReply } from '@shared/types/task-delegation-types'
+import { isCompleteMailAddress } from '@shared/mail/mail-address'
+import { parseTaskItip, taskItip, taskStamp, validTaskDate, type TaskItip } from '@shared/tasks/task-delegation-itip'
+import type { CalendarMimeInput } from './compose/mime-builder'
 export class TaskDelegationStore {
   constructor(private readonly db: DatabaseSync, private readonly mail: MailDatabase) {
     db.exec(`CREATE TABLE IF NOT EXISTS task_delegations (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, uid TEXT NOT NULL, data_json TEXT NOT NULL, UNIQUE(account_id,uid));

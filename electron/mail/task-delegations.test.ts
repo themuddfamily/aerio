@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MailDatabase } from './database'
-import { taskItip, parseTaskItip } from '../../src/lib/task-delegation-itip'
-import type { DelegatedTask } from '../../src/task-delegation-types'
+import { MailDatabase } from './store/database'
+import { taskItip, parseTaskItip } from '@shared/tasks/task-delegation-itip'
+import type { DelegatedTask } from '@shared/types/task-delegation-types'
 const roots: string[] = [], databases: MailDatabase[] = []
 function device(email: string) {
   const root = mkdtempSync(join(tmpdir(), 'aerio-delegation-')); roots.push(root)

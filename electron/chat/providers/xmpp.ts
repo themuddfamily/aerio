@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
 import { client, jid, xml, type Client, type Options } from '@xmpp/client'
-import { proxyUrlForHost } from '../../network-proxy-runtime'
-import type { ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import { proxyUrlForHost } from '../../network-proxy/network-proxy-runtime'
+import type { ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 import { ProviderChatError, type ProviderChatAdapter, type ProviderChatSecret, type ProviderChatSession } from './adapter'
 
 type Element = ReturnType<typeof xml>

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { ProviderChatAccount, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatAccount, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 import type { ChatCacheCipher } from '../cache-crypto'
 
 export class ProviderChatStore {

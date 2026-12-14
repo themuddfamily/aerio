@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IceWarpChatAdapter } from './icewarp'
-import { IceWarpApi, iceWarpServer } from '../../icewarp-api'
+import { IceWarpApi, iceWarpServer } from './icewarp-api'
 import type { ProviderChatSession } from './adapter'
-import type { ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatRoom } from '@shared/types/provider-chat-types'
 const server = 'https://icewarp.example.test'
 const session = (): ProviderChatSession => ({ account: { id: 'local', provider: 'icewarp', remoteUserId: server + '|user-id', name: 'Sam', status: 'ready', notificationPreviews: false }, secret: { server, token: 'private-token', userId: 'user-id', user: 'sam@example.test', owned: 'false' } })
 const channel = { id: 'BASE64+/==', name: 'Engineering', is_member: true, is_active: true }

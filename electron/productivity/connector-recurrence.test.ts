@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SyncedCalendar, SyncedCalendarEvent } from '../../src/productivity-types'
-import type { CalendarEvent } from '../../src/types'
+import type { SyncedCalendar, SyncedCalendarEvent } from '@shared/types/productivity-types'
+import type { CalendarEvent } from '@shared/types/types'
 import { GoogleProductivityConnector, googleEventBody, mapGoogleEvent } from './google-connector'
 import { MicrosoftProductivityConnector, mapMicrosoftEvent, microsoftEventBody } from './microsoft-connector'
 

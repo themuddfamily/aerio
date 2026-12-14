@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '../../src/productivity-types'
+import type { SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '@shared/types/productivity-types'
 import { GoogleProductivityConnector, googleContactBody, googleEventBody, mapGoogleContact, mapGoogleEvent } from './google-connector'
 import { MicrosoftProductivityConnector, mapMicrosoftContact, mapMicrosoftEvent, microsoftContactBody, microsoftEventBody } from './microsoft-connector'
 import { ProductivityApiError, retryingJson } from './connector'

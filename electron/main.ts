@@ -1,43 +1,42 @@
 import { initializeProviderChat } from './chat/providers/main'
-import { initializeAppleScript } from './apple-script'
+import { initializeAppleScript } from './platform/apple-script'
 import { createRequire } from 'node:module'
-import { SpotlightRuntime, spotlightIdFromUrl, type SpotlightNative } from './spotlight'
-import { SpotlightStore, spotlightDomain } from './spotlight-store'
-import { registerSpotlightIpc } from './spotlight-ipc'
+import { SpotlightRuntime, spotlightIdFromUrl, type SpotlightNative } from './platform/spotlight'
+import { SpotlightStore, spotlightDomain } from './platform/spotlight-store'
+import { registerSpotlightIpc } from './platform/spotlight-ipc'
 import { TeamsChatAdapter } from './chat/providers/teams'
 import { SlackChatAdapter } from './chat/providers/slack'
 import { RocketChatAdapter } from './chat/providers/rocketchat'
 import { XmppChatAdapter } from './chat/providers/xmpp'
 import { IceWarpChatAdapter } from './chat/providers/icewarp'
-import { registerTaskDelegations } from './task-delegations-ipc'
-import { SettingsSyncService } from './settings-sync'
-import { settingsSyncAdapter } from './settings-sync-data'
-import { registerSettingsSync } from './settings-sync-ipc'
-import { AppProfileRegistry, configureProfilePaths, profileDirectory, registerAppProfiles, selectedProfileDirectory } from './app-profiles'
+import { registerTaskDelegations } from './productivity/tasks/task-delegations-ipc'
+import { SettingsSyncService } from './settings-sync/settings-sync'
+import { settingsSyncAdapter } from './settings-sync/settings-sync-data'
+import { registerSettingsSync } from './settings-sync/settings-sync-ipc'
+import { AppProfileRegistry, configureProfilePaths, profileDirectory, registerAppProfiles, selectedProfileDirectory } from './app/app-profiles'
 import { MailUnifiedViewsStore, registerMailUnifiedViews } from './mail/unified-views'
-import { registerMessageToolbar } from './message-toolbar'
-import { MailNotificationService } from './mail-notifications'
-import { normalizeMailNotifications } from '../src/lib/mail-notifications'
-import { fetchWithNetworkProxy, initializeNetworkProxy } from './network-proxy'
-import type { ProxyRuntimeConfig } from './network-proxy-store'
-import { normalizeMessageToolbar } from '../src/lib/message-toolbar'
-import { CalendarWeatherService, registerCalendarWeather } from './productivity/calendar-weather'
-import { startEventReminders } from './productivity/event-reminders'
-import { normalizeThemeSettings } from '../src/lib/themes'
-import { validEventReminders } from '../src/lib/event-reminders'
+import { registerMessageToolbar } from './app/message-toolbar'
+import { MailNotificationService } from './mail/mail-notifications'
+import { normalizeMailNotifications } from '@shared/mail/mail-notifications'
+import { fetchWithNetworkProxy, initializeNetworkProxy } from './network-proxy/network-proxy'
+import type { ProxyRuntimeConfig } from './network-proxy/network-proxy-store'
+import { normalizeMessageToolbar } from '@shared/mail/message-toolbar'
+import { CalendarWeatherService, registerCalendarWeather } from './productivity/calendar/calendar-weather'
+import { startEventReminders } from './productivity/calendar/event-reminders'
+import { validEventReminders } from '@shared/calendar/event-reminders'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, shell, Tray } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { arch, homedir, platform, release, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, extname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createDefaultPreferences, defaultSettings } from '../src/preferences'
-import { setLinuxLoginItem } from './linux-login'
-import { linuxTrayHostAvailable } from './tray-availability'
-import { applicationMenuTemplate, registerMacLoginItem } from './mac-integration'
-import type { AppPreferences, Attachment, CalendarEvent, Contact, MessageWindowRequest, ModuleId, RecurrenceEditScope, Settings } from '../src/types'
+import { createDefaultPreferences } from '@shared/settings/preferences'
+import { setLinuxLoginItem } from './platform/linux-login'
+import { linuxTrayHostAvailable } from './platform/tray-availability'
+import { applicationMenuTemplate, registerMacLoginItem } from './platform/mac-integration'
+import type { AppPreferences, Attachment, CalendarEvent, Contact, MessageWindowRequest, RecurrenceEditScope, Settings } from '@shared/types/types'
 import type {
   ApplyMailActionInput,
   MailAccountSummary,
@@ -74,61 +73,61 @@ import type {
   MailStorageStats,
   PendingOperation,
   SyncProgress
-} from '../src/mail-types'
-import type { CreateMailFolderInput, DeleteMailFolderInput, MailFolderDeletePreview, MailFolderMutationResult, UpdateMailFolderInput } from '../src/mail-types'
-import { OAuthVault } from './mail/oauth-vault'
-import { normalizeReadReceiptPolicy, normalizeSendOptions } from '../src/lib/mail-send-options'
-import { normalizeKeymapOverrides } from '../src/lib/keymap'
-import { DEFAULT_GOOGLE_CLIENT_ID, DEFAULT_MICROSOFT_CLIENT_ID, parseOAuthEnvironment } from './mail/oauth-config'
-import { ImapSmtpClient } from './mail/imap-client'
-import { PROVIDER_PRESETS, validateImapAccount } from './mail/provider-presets'
-import { MailWorkerClient } from './mail/worker-client'
-import { validateCreateFolder, validateDeleteFolder, validateFolderReference, validateUpdateFolder } from './mail/folder-validation'
-import { registerMailRuleHandlers } from './mail/server-rule-ipc'
-import { registerMailFolderPreferenceHandlers } from './mail/folder-preference-ipc'
-import { normalizeAttachmentQuery } from './mail/attachment-index'
+} from '@shared/types/mail-types'
+import type { CreateMailFolderInput, DeleteMailFolderInput, MailFolderDeletePreview, MailFolderMutationResult, UpdateMailFolderInput } from '@shared/types/mail-types'
+import { OAuthVault } from './mail/providers/oauth-vault'
+import { normalizeReadReceiptPolicy, normalizeSendOptions } from '@shared/mail/mail-send-options'
+import { DEFAULT_GOOGLE_CLIENT_ID, DEFAULT_MICROSOFT_CLIENT_ID, parseOAuthEnvironment } from './mail/providers/oauth-config'
+import { ImapSmtpClient } from './mail/providers/imap-client'
+import { PROVIDER_PRESETS, validateImapAccount } from './mail/providers/provider-presets'
+import { MailWorkerClient } from './mail/worker/worker-client'
+import { validateCreateFolder, validateDeleteFolder, validateFolderReference, validateUpdateFolder } from './mail/folders/folder-validation'
+import { registerMailRuleHandlers } from './mail/rules/server-rule-ipc'
+import { registerMailFolderPreferenceHandlers } from './mail/folders/folder-preference-ipc'
+import { normalizeAttachmentQuery } from './mail/attachments/attachment-index'
 import { normalizeContactHistoryQuery } from './mail/contact-history'
-import { registerContactMerge } from './productivity/contact-merge-ipc'
+import { registerContactMerge } from './productivity/contacts/contact-merge-ipc'
 import { DuplicateCleanupService } from './productivity/duplicate-cleanup'
 import { DuplicateCleanupStore } from './productivity/duplicate-cleanup-store'
 import { registerDuplicateCleanup } from './productivity/duplicate-cleanup-ipc'
-import { DiagnosticLogger, type DiagnosticRecord } from './diagnostics'
-import { UpdateManager } from './update-manager'
+import { DiagnosticLogger, type DiagnosticRecord } from './app/diagnostics'
+import { preferencesFromUnknown, readLegacyPreferences } from './app/preferences-validation'
+import { cleanupRemovedNoteAttachments, createLocalDataBackup, isManagedNoteAttachmentPath, localDataBackupFromUnknown, materializeLocalDataBackup, NOTE_ATTACHMENT_MAX_BYTES, noteAttachmentsDirectory, validLocalModules } from './app/local-data-backup'
+import { UpdateManager } from './app/update-manager'
 import { ProductivityStore } from './productivity/store'
-import { TaskStore } from './productivity/task-store'
-import { TaskService } from './productivity/task-service'
-import { GoogleTasksConnector } from './productivity/google-tasks-connector'
-import { MicrosoftTasksConnector } from './productivity/microsoft-tasks-connector'
-import type { ProviderTaskInput, TaskFieldPatch, TaskLocalMetadata, TaskResolution } from '../src/task-provider-types'
-import { archivedAttachmentsMatch, parseTaskBackup, type ArchivedTaskAttachment } from './productivity/task-backup'
-import { registerTaskExtras, validLocalTaskExtras } from './productivity/task-extras-ipc'
-import { CalDavTasksConnector, davTaskAccounts } from './productivity/caldav-tasks'
-import { registerTaskIcs } from './productivity/task-ics-ipc'
-import { TaskAttachmentFiles } from './productivity/task-attachments'
-import { MessageLocalStore } from './mail/message-local-store'
-import { registerMessageTools } from './mail/message-tools'
-import { AiAssistantStore, registerAiAssistant } from './mail/ai-assistant'
-import { MailTemplateStore, parseMailTemplateBackup, type MailTemplateBackup } from './mail/template-store'
-import { registerMailTemplates } from './mail/template-tools'
-import { registerMailIdentities, validateDraftSender } from './mail/identity-ipc'
-import { registerPop3Ipc } from './mail/pop3-ipc'
-import { registerMailMerge } from './mail/mail-merge-ipc'
-import { AutomaticRepliesService, registerAutomaticReplies } from './mail/automatic-replies'
-import { AvailabilityService, registerAvailability } from './productivity/availability'
-import { CloudAttachmentService, CloudAttachmentStateStore, registerCloudAttachments } from './mail/cloud-attachments'
-import { LinkedCloudStorageService, registerCloudStorage } from './mail/cloud-linked-storage'
-import { CloudStorageAccountStore } from './mail/cloud-storage-accounts'
-import { assertSecureCredentialStorage } from './mail/secure-storage'
+import { TaskStore } from './productivity/tasks/task-store'
+import { TaskService } from './productivity/tasks/task-service'
+import { GoogleTasksConnector } from './productivity/tasks/google-tasks-connector'
+import { MicrosoftTasksConnector } from './productivity/tasks/microsoft-tasks-connector'
+import type { ProviderTaskInput, TaskFieldPatch, TaskLocalMetadata, TaskResolution } from '@shared/types/task-provider-types'
+import { parseTaskBackup } from './productivity/tasks/task-backup'
+import { registerTaskExtras } from './productivity/tasks/task-extras-ipc'
+import { CalDavTasksConnector, davTaskAccounts } from './productivity/dav/caldav-tasks'
+import { registerTaskIcs } from './productivity/tasks/task-ics-ipc'
+import { MessageLocalStore } from './mail/store/message-local-store'
+import { registerMessageTools } from './mail/messages/message-tools'
+import { AiAssistantStore, registerAiAssistant } from './mail/ai/ai-assistant'
+import { MailTemplateStore } from './mail/compose/template-store'
+import { registerMailTemplates } from './mail/compose/template-tools'
+import { registerMailIdentities, validateDraftSender } from './mail/compose/identity-ipc'
+import { registerPop3Ipc } from './mail/pop3/pop3-ipc'
+import { registerMailMerge } from './mail/compose/mail-merge-ipc'
+import { AutomaticRepliesService, registerAutomaticReplies } from './mail/rules/automatic-replies'
+import { AvailabilityService, registerAvailability } from './productivity/calendar/availability'
+import { CloudAttachmentService, CloudAttachmentStateStore, registerCloudAttachments } from './mail/cloud/cloud-attachments'
+import { LinkedCloudStorageService, registerCloudStorage } from './mail/cloud/cloud-linked-storage'
+import { CloudStorageAccountStore } from './mail/cloud/cloud-storage-accounts'
+import { assertSecureCredentialStorage } from './mail/store/secure-storage'
 import { GoogleProductivityConnector } from './productivity/google-connector'
 import { MicrosoftProductivityConnector } from './productivity/microsoft-connector'
 import { InterchangeStore } from './productivity/interchange-store'
 import { registerCalendarContactInterchange } from './productivity/interchange-ipc'
-import { InvitationStore } from './productivity/invitation-store'
-import { registerMeetingInvitations } from './productivity/invitation-ipc'
-import { DavStore } from './productivity/dav-store'
-import { DavCredentialVault } from './productivity/dav-credentials'
-import { DavService } from './productivity/dav-service'
-import { registerDavAccounts } from './productivity/dav-ipc'
+import { InvitationStore } from './productivity/calendar/invitation-store'
+import { registerMeetingInvitations } from './productivity/calendar/invitation-ipc'
+import { DavStore } from './productivity/dav/dav-store'
+import { DavCredentialVault } from './productivity/dav/dav-credentials'
+import { DavService } from './productivity/dav/dav-service'
+import { registerDavAccounts } from './productivity/dav/dav-ipc'
 import { ExchangeStore } from './exchange/exchange-store'
 import { ExchangeProductivityService } from './exchange/exchange-productivity'
 import { registerExchangeAccounts } from './exchange/exchange-ipc'
@@ -136,42 +135,42 @@ import { ewsClientFor } from './exchange/exchange-config'
 import { DirectoryStore } from './directory/directory-store'
 import { DirectoryService } from './directory/directory-service'
 import { registerDirectory } from './directory/directory-ipc'
-import { setupServerNotes } from './productivity/server-notes-setup'
-import { carryPendingConferences } from './productivity/online-meetings'
-import { validEventConference } from '../src/lib/online-meetings'
-import { registerMailImport } from './mail/mail-import-ipc'
-import { registerOfflineSync } from './mail/offline-sync-ipc'
-import { registerMailArchiving } from './mail/mail-archive-ipc'
-import { NOTE_ATTACHMENT_LIMIT, normalizeRichNotes, noteImageAttachment, noteImageDataUrl, parseNoteImageUpload, validNoteRichFields } from './productivity/note-rich-body'
-import { registerMailInboxCategories } from './mail/inbox-categories-ipc'
-import { registerMailboxOwnerIpc } from './mail/mailbox-owner-ipc'
-import { validContactInterchangeFields, validContactLists, validEventInterchangeFields } from '../src/lib/interchange-validation'
-import { contactEditConflict } from '../src/lib/contact-fields'
-import type { LocalModuleSnapshot, ProductivitySnapshot } from '../src/productivity-types'
-import type { InvitationMessageSource } from '../src/invitation-types'
-import type { MailSenderIdentity } from '../src/mail-identity-types'
-import { senderDomainFromEmail } from '../src/lib/sender-avatar'
-import { isCompleteMailAddress } from '../src/lib/mail-address'
-import { validateMailSavedSearch } from '../src/lib/mail-saved-search'
-import { validateMailQuickAction, validateMailQuickActionTargets } from '../src/lib/mail-quick-actions'
-import { inlineImageBytes } from '../src/lib/mail-rich-text'
-import { mailPollingIntervalForWindow } from './mail/polling-policy'
-import { faviconDomainCandidates } from './mail/favicon-domains'
-import { fetchRemoteImage } from './mail/remote-image-fetch'
-import { applyPendingProfileRestore, finalizeProfileRestore } from './profile-backup'
-import { PROFILE_BACKUP_LAYOUT } from './profile-backup-layout'
-import { registerProfileBackup } from './profile-backup-tools'
-import { OpenPgpKeyring } from './mail/openpgp-keyring'
-import { assertOpenPgpSendable, registerOpenPgp } from './mail/openpgp-ipc'
-import { normalizeOpenPgpOptions } from './mail/openpgp-draft-store'
-import { SmimeStore } from './mail/smime-store'
-import { assertSmimeSendable, protectOutgoingMessage, registerSmime } from './mail/smime-ipc'
-import { assertSingleProtection, normalizeSmimeOptions } from './mail/smime-draft-store'
+import { setupServerNotes } from './productivity/notes/server-notes-setup'
+import { carryPendingConferences } from './productivity/meetings/online-meetings'
+import { validEventConference } from '@shared/calendar/online-meetings'
+import { registerMailImport } from './mail/import/mail-import-ipc'
+import { registerOfflineSync } from './mail/offline/offline-sync-ipc'
+import { registerMailArchiving } from './mail/archive/mail-archive-ipc'
+import { normalizeRichNotes, noteImageAttachment, noteImageDataUrl, parseNoteImageUpload } from './productivity/notes/note-rich-body'
+import { registerMailInboxCategories } from './mail/categories/inbox-categories-ipc'
+import { registerMailboxOwnerIpc } from './mail/mailbox-owners/mailbox-owner-ipc'
+import { validContactInterchangeFields, validEventInterchangeFields } from '@shared/util/interchange-validation'
+import { contactEditConflict } from '@shared/contacts/contact-fields'
+import type { LocalModuleSnapshot, ProductivitySnapshot } from '@shared/types/productivity-types'
+import type { InvitationMessageSource } from '@shared/types/invitation-types'
+import type { MailSenderIdentity } from '@shared/types/mail-identity-types'
+import { senderDomainFromEmail } from '@shared/mail/sender-avatar'
+import { isCompleteMailAddress } from '@shared/mail/mail-address'
+import { validateMailSavedSearch } from '@shared/mail/mail-saved-search'
+import { validateMailQuickAction, validateMailQuickActionTargets } from '@shared/mail/mail-quick-actions'
+import { inlineImageBytes } from '@shared/mail/mail-rich-text'
+import { mailPollingIntervalForWindow } from './mail/providers/polling-policy'
+import { faviconDomainCandidates } from './mail/messages/favicon-domains'
+import { fetchRemoteImage } from './mail/messages/remote-image-fetch'
+import { applyPendingProfileRestore, finalizeProfileRestore } from './profile-backup/profile-backup'
+import { PROFILE_BACKUP_LAYOUT } from './profile-backup/profile-backup-layout'
+import { registerProfileBackup } from './profile-backup/profile-backup-tools'
+import { OpenPgpKeyring } from './mail/openpgp/openpgp-keyring'
+import { assertOpenPgpSendable, registerOpenPgp } from './mail/openpgp/openpgp-ipc'
+import { normalizeOpenPgpOptions } from './mail/openpgp/openpgp-draft-store'
+import { SmimeStore } from './mail/smime/smime-store'
+import { assertSmimeSendable, protectOutgoingMessage, registerSmime } from './mail/smime/smime-ipc'
+import { assertSingleProtection, normalizeSmimeOptions } from './mail/smime/smime-draft-store'
 import { initializeChat, type ChatRuntime } from './chat/chat-main'
 import { registerChatIpc } from './chat/chat-ipc'
 import { CHAT_SERVICE_SCHEME } from './chat/service-host'
-import { initializeMeetingHosts, type MeetingHosts } from './productivity/meeting-host-ipc'
-import { parseMeetingHostEnvironment } from './productivity/meeting-host-providers'
+import { initializeMeetingHosts, type MeetingHosts } from './productivity/meetings/meeting-host-ipc'
+import { parseMeetingHostEnvironment } from './productivity/meetings/meeting-host-providers'
 import { registerMcpAutomation } from './mcp/automation-ipc'
 import { bridgeEndpoint, isMcpBridgeLaunch, mcpLaunchCommand, startMcpBridgeMode } from './mcp/bridge-mode'
 
@@ -301,63 +300,6 @@ function diagnostic(record: Omit<DiagnosticRecord, 'timestamp'>) {
   diagnostics?.log(record)
 }
 
-const themeValues = new Set<Settings['theme']>(['system', 'light', 'dark'])
-const densityValues = new Set<Settings['density']>(['comfortable', 'compact'])
-const moduleValues = new Set<ModuleId>(['mail', 'calendar', 'contacts', 'tasks', 'notes', 'chat'])
-
-function preferencesFromUnknown(value: unknown): AppPreferences | undefined {
-  if (!value || typeof value !== 'object') return
-  const settings = (value as { settings?: unknown }).settings
-  if (!settings || typeof settings !== 'object') return
-  const candidate = settings as Partial<Settings>
-  if (!themeValues.has(candidate.theme as Settings['theme']) ||
-      !densityValues.has(candidate.density as Settings['density']) ||
-      typeof candidate.closeToTray !== 'boolean' ||
-      typeof candidate.notifications !== 'boolean' ||
-      !moduleValues.has(candidate.startModule as ModuleId)) return
-  const profile = candidate.profile
-  if (profile !== undefined && (!profile || typeof profile !== 'object' || typeof profile.displayName !== 'string')) return
-  const isUntouchedSampleProfile = profile?.displayName === 'Alex Avery' && profile.email === 'alex@aerio.app' && !profile.avatarDataUrl
-  const keyboardShortcuts = normalizeKeymapOverrides(candidate.keyboardShortcuts)
-  return {
-    schemaVersion: 1,
-    settings: {
-      ...defaultSettings,
-      theme: candidate.theme as Settings['theme'],
-      ...normalizeThemeSettings(candidate),
-      messageToolbar: normalizeMessageToolbar(candidate.messageToolbar),
-      density: candidate.density as Settings['density'],
-      closeToTray: candidate.closeToTray,
-      launchAtLogin: typeof candidate.launchAtLogin === 'boolean' ? candidate.launchAtLogin : defaultSettings.launchAtLogin,
-      notifications: candidate.notifications,
-      mailNotifications: normalizeMailNotifications(candidate.mailNotifications),
-      startModule: candidate.startModule as ModuleId,
-      readReceiptPolicy: normalizeReadReceiptPolicy(candidate.readReceiptPolicy),
-      ...(profile && !isUntouchedSampleProfile ? { profile: {
-        displayName: profile.displayName,
-        ...(typeof profile.email === 'string' ? { email: profile.email } : {}),
-        ...(typeof profile.avatarDataUrl === 'string' ? { avatarDataUrl: profile.avatarDataUrl } : {})
-      } } : {}),
-      ...(keyboardShortcuts ? { keyboardShortcuts } : {})
-    }
-  }
-}
-
-function readLegacyPreferences(userData: string) {
-  const legacyPath = join(userData, 'aerio-demo.sqlite')
-  if (!existsSync(legacyPath)) return
-  let legacy: DatabaseSync | undefined
-  try {
-    legacy = new DatabaseSync(legacyPath, { readOnly: true })
-    const result = legacy.prepare('SELECT payload FROM app_state WHERE id = 1').get() as { payload?: unknown } | undefined
-    return result?.payload === undefined ? undefined : preferencesFromUnknown(JSON.parse(String(result.payload)))
-  } catch {
-    return undefined
-  } finally {
-    legacy?.close()
-  }
-}
-
 async function initializePreferencesDatabase() {
   const userData = app.getPath('userData')
   const databasePath = join(userData, 'aerio-state.sqlite')
@@ -456,177 +398,6 @@ function validateFutureDate(value: unknown, label: string) {
 function requireProductivityStore() {
   if (!productivityStore) throw new Error('Calendar and contacts storage is not ready')
   return productivityStore
-}
-
-const NOTE_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
-const NOTE_BACKUP_ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024
-
-function noteAttachmentsDirectory() {
-  return join(app.getPath('userData'), 'note-attachments')
-}
-
-function isManagedNoteAttachmentPath(path: string) {
-  const root = resolve(noteAttachmentsDirectory())
-  const candidate = resolve(path)
-  const nested = relative(root, candidate)
-  return Boolean(nested) && !nested.startsWith('..') && !isAbsolute(nested)
-}
-
-function referencedNoteAttachmentPaths(snapshot: LocalModuleSnapshot) {
-  return new Set(snapshot.notes.flatMap((note) => note.attachments ?? []).flatMap((attachment) => attachment.path ? [resolve(attachment.path)] : []))
-}
-
-function cleanupRemovedNoteAttachments(previous: LocalModuleSnapshot, next: LocalModuleSnapshot) {
-  const retained = referencedNoteAttachmentPaths(next)
-  for (const path of referencedNoteAttachmentPaths(previous)) {
-    if (!retained.has(path) && isManagedNoteAttachmentPath(path) && existsSync(path)) {
-      try { unlinkSync(path) } catch { /* The next cleanup pass can retry an in-use file. */ }
-    }
-  }
-}
-
-function validLocalModules(value: unknown): value is LocalModuleSnapshot {
-  if (!value || typeof value !== 'object') return false
-  const input = value as Partial<LocalModuleSnapshot>
-  if (!Array.isArray(input.tasks) || !Array.isArray(input.notes) || input.tasks.length > 100_000 || input.notes.length > 100_000) return false
-  if (input.contacts !== undefined && (!Array.isArray(input.contacts) || input.contacts.length > 100_000)) return false
-  const uniqueIds = (records: { id: string }[]) => new Set(records.map((record) => record?.id)).size === records.length
-  if (!uniqueIds(input.tasks) || !uniqueIds(input.notes) || !uniqueIds(input.contacts ?? [])) return false
-  const text = (candidate: unknown, max: number, required = false) => typeof candidate === 'string' && candidate.length <= max && (!required || Boolean(candidate.trim()))
-  return input.tasks.every((task) => task && text(task.id, 300, true) && text(task.listId, 300, true) && text(task.title, 10_000, true) &&
-      (task.notes === undefined || text(task.notes, 1_000_000)) && (task.due === undefined || (text(task.due, 100) && Number.isFinite(Date.parse(task.due)))) &&
-      ['low', 'normal', 'high'].includes(task.priority) && typeof task.completed === 'boolean' && Array.isArray(task.subtasks) && task.subtasks.length <= 10_000 &&
-      uniqueIds(task.subtasks) && task.subtasks.every((subtask) => subtask && text(subtask.id, 300, true) && text(subtask.title, 10_000, true) && typeof subtask.completed === 'boolean') &&
-      (task.recurrence === undefined || ['none', 'daily', 'weekly', 'monthly'].includes(task.recurrence)) &&
-      validLocalTaskExtras(task)) &&
-    input.notes.every((note) => note && text(note.id, 300, true) && text(note.folder, 300, true) && text(note.title, 10_000, true) && text(note.content, 10_000_000) &&
-      Array.isArray(note.tags) && note.tags.length <= 1_000 && note.tags.every((tag) => text(tag, 300, true)) && typeof note.pinned === 'boolean' && typeof note.archived === 'boolean' &&
-      text(note.updatedAt, 100) && Number.isFinite(Date.parse(note.updatedAt)) && (note.color === undefined || text(note.color, 100)) &&
-      validNoteRichFields(note) &&
-      (note.attachments === undefined || (Array.isArray(note.attachments) && note.attachments.length <= NOTE_ATTACHMENT_LIMIT && uniqueIds(note.attachments) && note.attachments.every((attachment) =>
-        attachment && text(attachment.id, 300, true) && text(attachment.name, 1_000, true) && Number.isSafeInteger(attachment.size) && attachment.size >= 0 && attachment.size <= NOTE_ATTACHMENT_MAX_BYTES &&
-        text(attachment.path, 32_767, true) && (attachment.mime === undefined || text(attachment.mime, 300)))))) &&
-    (input.contacts ?? []).every((contact) => contact && text(contact.id, 300, true) && text(contact.name, 10_000, true) && text(contact.email, 10_000) &&
-      text(contact.group, 300, true) && text(contact.color, 100, true) && typeof contact.favorite === 'boolean' && contact.source === 'local' &&
-      [contact.phone, contact.company, contact.title, contact.notes].every((field) => field === undefined || text(field, 1_000_000)) &&
-      validContactInterchangeFields(contact)) &&
-    (input.contactLists === undefined || validContactLists(input.contactLists))
-}
-
-interface ArchivedNoteAttachment {
-  id: string
-  name: string
-  size: number
-  mime?: string
-  dataBase64: string
-}
-
-interface LocalDataBackup {
-  format: 'aerio-local-data'
-  schemaVersion: 1 | 2 | 3
-  exportedAt: string
-  data: LocalModuleSnapshot
-  attachments?: ArchivedNoteAttachment[]
-  /** Schema 3 (E44): local task attachment files. Earlier schemas restore tasks without attachments. */
-  taskAttachments?: ArchivedTaskAttachment[]
-  /** Optional so older backups still restore; when present it replaces local mail templates. */
-  mailTemplates?: MailTemplateBackup
-}
-
-function localDataBackupFromUnknown(value: unknown): LocalDataBackup | undefined {
-  if (!value || typeof value !== 'object') return
-  const backup = value as Partial<LocalDataBackup>
-  if (backup.format !== 'aerio-local-data' || (backup.schemaVersion !== 1 && backup.schemaVersion !== 2 && backup.schemaVersion !== 3) || typeof backup.exportedAt !== 'string' || !Number.isFinite(Date.parse(backup.exportedAt)) || !validLocalModules(backup.data)) return
-  if (backup.schemaVersion === 1 && backup.data.notes.some((note) => (note.attachments?.length ?? 0) > 0)) return
-  const taskAttachments = backup.data.tasks.flatMap((task) => task.attachments ?? [])
-  if (backup.schemaVersion === 3 ? !archivedAttachmentsMatch(taskAttachments, backup.taskAttachments ?? []) : backup.taskAttachments !== undefined || taskAttachments.length > 0) return
-  if (backup.mailTemplates !== undefined && !parseMailTemplateBackup(backup.mailTemplates)) return
-  if (backup.schemaVersion !== 1 && (!Array.isArray(backup.attachments) || backup.attachments.length > 5_000 || !backup.attachments.every((attachment) =>
-    attachment && typeof attachment.id === 'string' && Boolean(attachment.id.trim()) && attachment.id.length <= 300 &&
-    typeof attachment.name === 'string' && Boolean(attachment.name.trim()) && attachment.name.length <= 1_000 &&
-    Number.isSafeInteger(attachment.size) && attachment.size >= 0 && attachment.size <= NOTE_ATTACHMENT_MAX_BYTES &&
-    (attachment.mime === undefined || (typeof attachment.mime === 'string' && attachment.mime.length <= 300)) &&
-    typeof attachment.dataBase64 === 'string' && attachment.dataBase64.length <= Math.ceil(NOTE_ATTACHMENT_MAX_BYTES / 3) * 4 + 4 &&
-    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(attachment.dataBase64)))) return
-  if (backup.schemaVersion !== 1 && new Set(backup.attachments!.map((attachment) => attachment.id)).size !== backup.attachments!.length) return
-  if (backup.schemaVersion !== 1) {
-    const archived = new Map(backup.attachments!.map((attachment) => [attachment.id, attachment]))
-    const referenced = new Set<string>()
-    for (const attachment of backup.data.notes.flatMap((note) => note.attachments ?? [])) {
-      const stored = archived.get(attachment.id)
-      if (!stored || stored.name !== attachment.name || stored.size !== attachment.size || stored.mime !== attachment.mime) return
-      referenced.add(attachment.id)
-    }
-    if (referenced.size !== archived.size) return
-  }
-  return backup as LocalDataBackup
-}
-
-function createLocalDataBackup(snapshot: LocalModuleSnapshot): LocalDataBackup {
-  const archived = new Map<string, ArchivedNoteAttachment>()
-  const sources = new Map<string, string>()
-  let total = 0
-  for (const attachment of snapshot.notes.flatMap((note) => note.attachments ?? [])) {
-    const previous = archived.get(attachment.id)
-    if (previous) {
-      if (previous.name !== attachment.name || previous.size !== attachment.size || previous.mime !== attachment.mime || !attachment.path || sources.get(attachment.id) !== resolve(attachment.path)) throw new Error('Notes contain conflicting attachment references; fix them before exporting')
-      continue
-    }
-    if (!attachment.path || !isManagedNoteAttachmentPath(attachment.path) || !existsSync(attachment.path)) throw new Error(`The note attachment “${attachment.name}” is unavailable`)
-    const bytes = Buffer.from(readFileSync(attachment.path))
-    if (bytes.byteLength !== attachment.size || bytes.byteLength > NOTE_ATTACHMENT_MAX_BYTES) throw new Error(`The note attachment “${attachment.name}” changed or is too large`)
-    total += bytes.byteLength
-    if (total > NOTE_BACKUP_ATTACHMENT_MAX_BYTES) throw new Error('Note attachments exceed the 100 MB backup limit')
-    archived.set(attachment.id, { id: attachment.id, name: attachment.name, size: bytes.byteLength, mime: attachment.mime, dataBase64: bytes.toString('base64') })
-    sources.set(attachment.id, resolve(attachment.path))
-  }
-  const taskAttachments = new TaskAttachmentFiles(join(app.getPath('userData'), 'task-attachments')).archive(snapshot.tasks.flatMap((task) => task.attachments ?? []), NOTE_BACKUP_ATTACHMENT_MAX_BYTES - total)
-  return {
-    format: 'aerio-local-data', schemaVersion: 3, exportedAt: new Date().toISOString(), data: snapshot, attachments: [...archived.values()], taskAttachments,
-    ...(mailTemplateStore ? { mailTemplates: mailTemplateStore.exportBackup() } : {})
-  }
-}
-
-function materializeLocalDataBackup(backup: LocalDataBackup): { snapshot: LocalModuleSnapshot; createdPaths: string[] } {
-  if (backup.schemaVersion === 1) return { snapshot: normalizeRichNotes(backup.data), createdPaths: [] }
-  const archived = new Map((backup.attachments ?? []).map((attachment) => [attachment.id, attachment]))
-  const paths = new Map<string, string>()
-  const createdPaths: string[] = []
-  let total = 0
-  try {
-    const notes = backup.data.notes.map((note) => ({
-      ...note,
-      attachments: note.attachments?.map((attachment) => {
-        const stored = archived.get(attachment.id)
-        if (!stored) throw new Error(`The backup is missing the attachment “${attachment.name}”`)
-        const bytes = Buffer.from(stored.dataBase64, 'base64')
-        if (bytes.byteLength !== stored.size || bytes.toString('base64') !== stored.dataBase64 || bytes.byteLength > NOTE_ATTACHMENT_MAX_BYTES) {
-          throw new Error(`The backup attachment “${attachment.name}” is invalid`)
-        }
-        total += paths.has(attachment.id) ? 0 : bytes.byteLength
-        if (total > NOTE_BACKUP_ATTACHMENT_MAX_BYTES) throw new Error('Note attachments exceed the 100 MB restore limit')
-        let path = paths.get(attachment.id)
-        if (!path) {
-          const extension = extname(stored.name)
-          path = join(noteAttachmentsDirectory(), `${crypto.randomUUID()}${extension.length <= 12 ? extension : ''}`)
-          mkdirSync(noteAttachmentsDirectory(), { recursive: true })
-          createdPaths.push(path)
-          writeFileSync(path, bytes, { mode: 0o600 })
-          paths.set(attachment.id, path)
-        }
-        return { id: stored.id, name: stored.name, size: stored.size, mime: stored.mime, path, ...(attachment.inline ? { inline: true } : {}) }
-      })
-    }))
-    if (!taskExtras) throw new Error('Task storage is not ready')
-    const tasks = taskExtras.materializeLocalTasks(backup.data.tasks, backup.taskAttachments ?? [])
-    createdPaths.push(...tasks.created)
-    return { snapshot: normalizeRichNotes({ ...backup.data, notes, tasks: tasks.tasks }), createdPaths }
-  } catch (error) {
-    for (const path of createdPaths) {
-      try { if (existsSync(path)) unlinkSync(path) } catch { /* Do not mask the restore validation error. */ }
-    }
-    throw error
-  }
 }
 
 function requireMeetingHosts() {
@@ -758,7 +529,7 @@ function microsoftContactsConnector(accountId: string) {
   )
 }
 
-function writableCalendarConnector(calendar: import('../src/productivity-types').SyncedCalendar) {
+function writableCalendarConnector(calendar: import('@shared/types/productivity-types').SyncedCalendar) {
   return calendar.provider === 'gmail' ? googleCalendarConnector(calendar.accountId) : microsoftCalendarConnector(calendar.accountId)
 }
 
@@ -1053,7 +824,7 @@ function isPrivateAddress(address: string) {
 }
 
 let mailNotificationService: MailNotificationService | undefined
-function showNewMailNotification(payload: Extract<import('../src/mail-types').MailWorkerEvent, { type: 'new-mail' }>['payload']) {
+function showNewMailNotification(payload: Extract<import('@shared/types/mail-types').MailWorkerEvent, { type: 'new-mail' }>['payload']) {
   mailNotificationService ??= new MailNotificationService({
     platform: process.platform, create: (options) => new Notification(options),
     supported: () => !hideTestWindows && Notification.isSupported(), enabled: () => loadPreferences().settings.notifications,
@@ -1072,7 +843,7 @@ function showNewMailNotification(payload: Extract<import('../src/mail-types').Ma
   mailNotificationService.show(payload)
 }
 
-function showReplyWatchNotification(payload: Extract<import('../src/mail-types').MailWorkerEvent, { type: 'reply-watch' }>['payload']) {
+function showReplyWatchNotification(payload: Extract<import('@shared/types/mail-types').MailWorkerEvent, { type: 'reply-watch' }>['payload']) {
   if (hideTestWindows || !Notification.isSupported() || !loadPreferences().settings.notifications) return
   const { watch, reason } = payload
   const subject = watch.subject || '(No subject)'
@@ -1417,7 +1188,7 @@ function saveBounds() {
 function iconPath() {
   const candidate = app.isPackaged
     ? join(process.resourcesPath, 'build', 'icon.png')
-    : join(app.getAppPath(), 'build', 'icon.png')
+    : join(app.getAppPath(), 'resources', 'icon.png')
   return existsSync(candidate) ? candidate : undefined
 }
 
@@ -1625,7 +1396,7 @@ async function closeToBackground() {
 function createTray() {
   try {
     const path = process.platform === 'darwin'
-      ? join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'build', 'trayTemplate.png')
+      ? join(app.isPackaged ? join(process.resourcesPath, 'build') : join(app.getAppPath(), 'resources'), 'trayTemplate.png')
       : iconPath()
     let image = path ? nativeImage.createFromPath(path) : nativeImage.createEmpty()
     if (image.isEmpty()) return
@@ -1854,7 +1625,7 @@ function registerIpc() {
     taskExtras?.localChanged()
     serverNotes?.service.localSaved(next)
   })
-  // Rich Notes pictures (docs/rich-notes.md): stored beside note attachments, read back for display only.
+  // Rich Notes pictures (docs/features/notes/rich-notes.md): stored beside note attachments, read back for display only.
   ipcMain.handle('productivity:note-image-save', (_event, input: unknown): Attachment => {
     if (applicationLocked) throw new Error('Unlock Aerio to add pictures to notes')
     const upload = parseNoteImageUpload(input)
@@ -1912,7 +1683,7 @@ function registerIpc() {
     }
     const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return {}
-    const backup = createLocalDataBackup(requireProductivityStore().localSnapshot())
+    const backup = createLocalDataBackup(requireProductivityStore().localSnapshot(), mailTemplateStore)
     writeFileSync(result.filePath, `${JSON.stringify(backup, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     return { savedPath: result.filePath }
   })
@@ -1935,7 +1706,7 @@ function registerIpc() {
     if (!backup) throw new Error('That backup is invalid or was created by an unsupported Aerio version')
     const templates = backup.mailTemplates && mailTemplateStore ? mailTemplateStore.prepareRestore(backup.mailTemplates, 'replace') : undefined
     let materialized: ReturnType<typeof materializeLocalDataBackup>
-    try { materialized = materializeLocalDataBackup(backup) }
+    try { materialized = materializeLocalDataBackup(backup, taskExtras) }
     catch (error) {
       templates?.rollback()
       throw error
@@ -2562,11 +2333,11 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
   if (process.platform === 'darwin') {
     try {
       appleScriptAutomation = initializeAppleScript({ platform: process.platform,
-        addonPath: join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'build'), 'native', 'apple-script.node'),
+        addonPath: join(app.isPackaged ? join(process.resourcesPath, 'native') : join(app.getAppPath(), 'dist-native'), 'apple-script.node'),
         runtime: () => mcpAutomation, locked: () => appLockStatus().locked })
     } catch { diagnostic({ level: 'error', component: 'app', event: 'applescript-unavailable', message: 'The native AppleScript integration could not be loaded.' }) }
     let native: SpotlightNative | undefined
-    try { native = createRequire(import.meta.url)(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'build'), 'native', 'spotlight.node')) as SpotlightNative } catch { /* Report the missing native component in Settings. */ }
+    try { native = createRequire(import.meta.url)(join(app.isPackaged ? join(process.resourcesPath, 'native') : join(app.getAppPath(), 'dist-native'), 'spotlight.node')) as SpotlightNative } catch { /* Report the missing native component in Settings. */ }
     spotlightRuntime = new SpotlightRuntime({
       store: new SpotlightStore(join(app.getPath('userData'), 'mac-spotlight.sqlite'), app.getPath('userData')), native,
       inactiveDomains: appProfiles?.snapshot().profiles.filter((profile) => profile.id !== appProfiles?.currentId).map((profile) => spotlightDomain(profileDirectory(profileRoot, profile.id))),
@@ -2612,7 +2383,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
     store: new DuplicateCleanupStore(join(app.getPath('userData'), 'productivity.sqlite')),
     accounts: () => requireMailWorker().request<MailAccountSummary[]>({ type: 'accounts:list' }),
     mail: {
-      labels: (accountIds) => requireMailWorker().request<import('../src/mail-types').MailLabel[]>({ type: 'labels:list', payload: { accountIds } }),
+      labels: (accountIds) => requireMailWorker().request<import('@shared/types/mail-types').MailLabel[]>({ type: 'labels:list', payload: { accountIds } }),
       scan: (scopes) => requireMailWorker().request<import('./mail/mail-duplicates').MailDuplicateScan>({ type: 'duplicates:scan', payload: { scopes } }),
       trash: (input) => requireMailWorker().request<import('./mail/mail-duplicates').MailDuplicateTrashResult>({ type: 'duplicates:trash', payload: input }),
       undo: (operationId) => requireMailWorker().request<boolean>({ type: 'mail:undo', payload: { operationId } })
@@ -2735,7 +2506,7 @@ if (hasSingleInstanceLock && !profileStartupFailed) app.whenReady().then(async (
   })
   directoryService = directory
   directoryIpc = registerDirectory({ ipcMain, service: () => directory, locked: () => appLockStatus().locked })
-  // Server-synchronized Notes (docs/server-notes.md): CalDAV VJOURNAL and Exchange Notes folders.
+  // Server-synchronized Notes (docs/features/notes/server-notes.md): CalDAV VJOURNAL and Exchange Notes folders.
   serverNotes = setupServerNotes({
     userData: app.getPath('userData'), ipcMain, davStore: () => davStore, davCredentials, exchangeStore: () => exchangeStore,
     exchangeEmail: (accountId) => { try { return requireVault().exchangeCredential(accountId).email } catch { return undefined } },

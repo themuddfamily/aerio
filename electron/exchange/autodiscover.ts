@@ -1,8 +1,8 @@
 import { resolveSrv as dnsResolveSrv } from 'node:dns/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import type { ExchangeDiscoverInput, ExchangeDiscoverResult, ExchangeDiscoveryAttempt } from '../../src/exchange-types'
-import { childElement, elementText, parseXml, type XmlElement } from '../productivity/dav-xml'
+import type { ExchangeDiscoverInput, ExchangeDiscoverResult, ExchangeDiscoveryAttempt } from '@shared/types/exchange-types'
+import { childElement, elementText, parseXml, type XmlElement } from '../productivity/dav/dav-xml'
 import { EwsAuthError, EwsTransport, EwsUnsupportedError, type HttpResult } from './ews-transport'
 import { escapeXml } from './ews-xml'
 

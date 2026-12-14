@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ProviderProductivityData } from '../../src/productivity-types'
+import type { ProviderProductivityData } from '@shared/types/productivity-types'
 import { ProductivityStore } from './store'
 
 const data: ProviderProductivityData = {

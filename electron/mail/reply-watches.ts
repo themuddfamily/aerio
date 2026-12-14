@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { MailReplyWatch, MailReplyWatchStatus } from '../../src/mail-types'
+import type { MailReplyWatch, MailReplyWatchStatus } from '@shared/types/mail-types'
 
 interface DatabaseRow {
   [key: string]: string | number | bigint | null

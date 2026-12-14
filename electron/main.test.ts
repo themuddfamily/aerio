@@ -239,22 +239,22 @@ vi.mock('electron', () => ({
 vi.mock('node:fs', () => mocks.fs)
 vi.mock('node:dns/promises', () => ({ lookup: mocks.lookup }))
 vi.mock('node:sqlite', () => ({ DatabaseSync: mocks.FakeDatabaseSync }))
-vi.mock('./linux-login', () => ({ setLinuxLoginItem: mocks.setLinuxLoginItem }))
-vi.mock('./tray-availability', () => ({ linuxTrayHostAvailable: mocks.linuxTrayHostAvailable }))
-vi.mock('./mail/oauth-vault', () => ({ OAuthVault: vi.fn(function () { return mocks.vault }) }))
-vi.mock('./mail/worker-client', () => ({ MailWorkerClient: mocks.MailWorkerClient }))
-vi.mock('./mail/ai-assistant', () => ({ AiAssistantStore: vi.fn(), registerAiAssistant: vi.fn() }))
-vi.mock('./network-proxy', () => ({ initializeNetworkProxy: vi.fn(async () => ({ mode: 'system', server: '', bypass: '' })), fetchWithNetworkProxy: (...args: any[]) => (mocks.net.fetch as any)(...args) }))
-vi.mock('./mail/openpgp-keyring', () => ({ OpenPgpKeyring: vi.fn(function () { return mocks.openPgp }) }))
-vi.mock('./mail/openpgp-ipc', () => ({ registerOpenPgp: vi.fn(), assertOpenPgpSendable: mocks.assertOpenPgpSendable }))
-vi.mock('./mail/smime-store', () => ({ SmimeStore: vi.fn(function () { return mocks.smime }) }))
-vi.mock('./mail/smime-ipc', () => ({ registerSmime: vi.fn(), assertSmimeSendable: mocks.assertSmimeSendable, protectOutgoingMessage: vi.fn() }))
-vi.mock('./mail/imap-client', () => ({ ImapSmtpClient: vi.fn(function () { return mocks.imapClient }) }))
-vi.mock('./mail/provider-presets', () => ({ PROVIDER_PRESETS: [{ id: 'gmail' }], validateImapAccount: mocks.validateImap }))
-vi.mock('./diagnostics', () => ({ DiagnosticLogger: vi.fn(function () { return mocks.diagnosticLogger }) }))
-vi.mock('./update-manager', () => ({ UpdateManager: vi.fn(function () { return mocks.updateManager }) }))
+vi.mock('./platform/linux-login', () => ({ setLinuxLoginItem: mocks.setLinuxLoginItem }))
+vi.mock('./platform/tray-availability', () => ({ linuxTrayHostAvailable: mocks.linuxTrayHostAvailable }))
+vi.mock('./mail/providers/oauth-vault', () => ({ OAuthVault: vi.fn(function () { return mocks.vault }) }))
+vi.mock('./mail/worker/worker-client', () => ({ MailWorkerClient: mocks.MailWorkerClient }))
+vi.mock('./mail/ai/ai-assistant', () => ({ AiAssistantStore: vi.fn(), registerAiAssistant: vi.fn() }))
+vi.mock('./network-proxy/network-proxy', () => ({ initializeNetworkProxy: vi.fn(async () => ({ mode: 'system', server: '', bypass: '' })), fetchWithNetworkProxy: (...args: any[]) => (mocks.net.fetch as any)(...args) }))
+vi.mock('./mail/openpgp/openpgp-keyring', () => ({ OpenPgpKeyring: vi.fn(function () { return mocks.openPgp }) }))
+vi.mock('./mail/openpgp/openpgp-ipc', () => ({ registerOpenPgp: vi.fn(), assertOpenPgpSendable: mocks.assertOpenPgpSendable }))
+vi.mock('./mail/smime/smime-store', () => ({ SmimeStore: vi.fn(function () { return mocks.smime }) }))
+vi.mock('./mail/smime/smime-ipc', () => ({ registerSmime: vi.fn(), assertSmimeSendable: mocks.assertSmimeSendable, protectOutgoingMessage: vi.fn() }))
+vi.mock('./mail/providers/imap-client', () => ({ ImapSmtpClient: vi.fn(function () { return mocks.imapClient }) }))
+vi.mock('./mail/providers/provider-presets', () => ({ PROVIDER_PRESETS: [{ id: 'gmail' }], validateImapAccount: mocks.validateImap }))
+vi.mock('./app/diagnostics', () => ({ DiagnosticLogger: vi.fn(function () { return mocks.diagnosticLogger }) }))
+vi.mock('./app/update-manager', () => ({ UpdateManager: vi.fn(function () { return mocks.updateManager }) }))
 vi.mock('./productivity/store', () => ({ ProductivityStore: vi.fn(function () { return mocks.store }) }))
-vi.mock('./productivity/task-service', () => ({ TaskService: vi.fn(function () { return mocks.taskService }) }))
+vi.mock('./productivity/tasks/task-service', () => ({ TaskService: vi.fn(function () { return mocks.taskService }) }))
 vi.mock('./productivity/google-connector', () => ({ GoogleProductivityConnector: vi.fn(function () { return mocks.google }) }))
 vi.mock('./productivity/microsoft-connector', () => ({ MicrosoftProductivityConnector: vi.fn(function () { return mocks.microsoft }) }))
 const davMocks = vi.hoisted(() => ({
@@ -262,9 +262,9 @@ const davMocks = vi.hoisted(() => ({
   service: { hasAccount: vi.fn(() => false) },
   ipc: { broadcast: vi.fn(), flushNow: vi.fn(async () => undefined), dispose: vi.fn() }
 }))
-vi.mock('./productivity/dav-store', () => ({ DavStore: vi.fn(function () { return davMocks.store }) }))
-vi.mock('./productivity/dav-service', () => ({ DavService: vi.fn(function () { return davMocks.service }) }))
-vi.mock('./productivity/dav-ipc', () => ({ registerDavAccounts: vi.fn(() => davMocks.ipc) }))
+vi.mock('./productivity/dav/dav-store', () => ({ DavStore: vi.fn(function () { return davMocks.store }) }))
+vi.mock('./productivity/dav/dav-service', () => ({ DavService: vi.fn(function () { return davMocks.service }) }))
+vi.mock('./productivity/dav/dav-ipc', () => ({ registerDavAccounts: vi.fn(() => davMocks.ipc) }))
 const meetingMocks = vi.hoisted(() => ({
   coordinator: {
     prepare: vi.fn(async (_calendar: unknown, event: unknown) => ({ event })),
@@ -274,7 +274,7 @@ const meetingMocks = vi.hoisted(() => ({
     eventDeleted: vi.fn(async () => undefined)
   }
 }))
-vi.mock('./productivity/meeting-host-ipc', () => ({ initializeMeetingHosts: vi.fn(() => ({ coordinator: meetingMocks.coordinator, vault: {}, close: vi.fn() })) }))
+vi.mock('./productivity/meetings/meeting-host-ipc', () => ({ initializeMeetingHosts: vi.fn(() => ({ coordinator: meetingMocks.coordinator, vault: {}, close: vi.fn() })) }))
 const exchangeMocks = vi.hoisted(() => ({
   store: { close: vi.fn() },
   service: { hasAccount: vi.fn((_id: string): boolean => false), occurrenceTarget: vi.fn((_id: string): unknown => undefined), markNeedsAuth: vi.fn(), removeAccount: vi.fn() },
@@ -284,7 +284,7 @@ vi.mock('./exchange/exchange-store', () => ({ ExchangeStore: vi.fn(function () {
 vi.mock('./exchange/exchange-productivity', () => ({ ExchangeProductivityService: vi.fn(function () { return exchangeMocks.service }) }))
 vi.mock('./exchange/exchange-ipc', () => ({ registerExchangeAccounts: vi.fn(() => exchangeMocks.ipc) }))
 const serverNotesMocks = vi.hoisted(() => ({ setup: { service: { localSaved: vi.fn() }, ipc: {}, removeAccount: vi.fn(), close: vi.fn() } }))
-vi.mock('./productivity/server-notes-setup', () => ({ setupServerNotes: vi.fn(() => serverNotesMocks.setup) }))
+vi.mock('./productivity/notes/server-notes-setup', () => ({ setupServerNotes: vi.fn(() => serverNotesMocks.setup) }))
 const chatMocks = vi.hoisted(() => {
   const gate = { enabled: false, preview: false, checks: [], sdkVersion: 'matrix-js-sdk 43.0.0', message: 'Chat stays unavailable until these checks pass: two-device interoperability.' }
   const service = { timeline: vi.fn(() => ({ items: [] })), snapshot: vi.fn(() => ({ gate: { ...gate, enabled: true }, accounts: [], rooms: [], verifications: [] })) }
@@ -315,7 +315,7 @@ const templateMocks = vi.hoisted(() => {
     }
   }
 })
-vi.mock('./mail/template-store', () => ({
+vi.mock('./mail/compose/template-store', () => ({
   MailTemplateStore: vi.fn(function () { return templateMocks.store }),
   parseMailTemplateBackup: (value: any) => value?.format === 'aerio-mail-templates' ? value : undefined
 }))
@@ -652,7 +652,7 @@ describe.sequential('Electron main process', () => {
     expect(mocks.vault.authorize).toHaveBeenCalled()
     await invoke('mail:accounts:disconnect', 'a1b2', 'archive')
     expect(mocks.store.removeAccount).toHaveBeenCalledWith('a1b2')
-    // Server-synchronized notes of the account are removed with it (docs/server-notes.md).
+    // Server-synchronized notes of the account are removed with it (docs/features/notes/server-notes.md).
     expect(serverNotesMocks.setup.removeAccount).toHaveBeenCalledWith('a1b2')
   })
 

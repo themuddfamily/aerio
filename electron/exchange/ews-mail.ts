@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { MailActionKind, MailLabel, MailSendOptions } from '../../src/mail-types'
-import type { XmlElement } from '../productivity/dav-xml'
+import type { MailActionKind, MailLabel, MailSendOptions } from '@shared/types/mail-types'
+import type { XmlElement } from '../productivity/dav/dav-xml'
 import { EwsClient, EwsError, MAIL_SYNC_PROPERTIES, setItemField, t, tBool, tText, type EwsFolder, type EwsHierarchyChange } from './ews-client'
 import { element, ts, type FolderRef } from './ews-xml'
 

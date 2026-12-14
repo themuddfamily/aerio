@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { BrowserWindow, ipcMain, Notification, safeStorage } from 'electron'
-import { assertSecureCredentialStorage } from '../../mail/secure-storage'
+import { assertSecureCredentialStorage } from '../../mail/store/secure-storage'
 import { ChatVault } from '../chat-vault'
 import type { ProviderChatAdapter } from './adapter'
 import { registerProviderChatIpc } from './ipc'
@@ -12,7 +12,7 @@ export function initializeProviderChat(options: {
 }) {
   const assertSecure = () => assertSecureCredentialStorage(safeStorage)
   const vault = new ChatVault(join(options.userData, 'provider-chat-vault.dat'), { assertSecure, encrypt: (value) => safeStorage.encryptString(value), decrypt: (value) => safeStorage.decryptString(value) })
-  const changed = (event: import('../../../src/provider-chat-types').ProviderChatEvent) => BrowserWindow.getAllWindows().filter((window) => !options.isServiceSender(window.webContents.id)).forEach((window) => window.webContents.send('provider-chat:event', event))
+  const changed = (event: import('@shared/types/provider-chat-types').ProviderChatEvent) => BrowserWindow.getAllWindows().filter((window) => !options.isServiceSender(window.webContents.id)).forEach((window) => window.webContents.send('provider-chat:event', event))
   const runtime = new ProviderChatRuntime({
     path: join(options.userData, 'provider-chat.sqlite'), vault, adapters: options.adapters, assertSecure,
     locked: options.locked, online: options.online, notificationsEnabled: options.notificationsEnabled, changed,

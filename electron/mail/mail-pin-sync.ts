@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { AERIO_PIN_LABEL, type ImapPinTarget, type MailPinSyncSupport } from '../../src/mail-pin-sync-types'
+import { AERIO_PIN_LABEL, type ImapPinTarget, type MailPinSyncSupport } from '@shared/types/mail-pin-sync-types'
 import type { MailPinStore } from './mail-pins'
 
 /** Provider capability and readback state share the mail DB and its restart/backup lifecycle. */

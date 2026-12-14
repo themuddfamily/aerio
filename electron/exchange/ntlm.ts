@@ -4,7 +4,7 @@ import { md4 } from './md4'
 // NTLMv2 (MS-NLMP) client messages for HTTP authentication to Exchange. Only connection
 // authentication is implemented: no signing/sealing and no key exchange, which HTTP over TLS does
 // not use. When the server sends a timestamp, a MIC is included as MS-NLMP recommends. Channel
-// binding (Extended Protection for Authentication) is not implemented; see docs/exchange-ews.md.
+// binding (Extended Protection for Authentication) is not implemented; see docs/features/mail/exchange-ews.md.
 
 const SIGNATURE = Buffer.from('NTLMSSP\0', 'latin1')
 

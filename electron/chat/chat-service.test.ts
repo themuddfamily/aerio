@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { ChatEvent, ChatGateStatus } from '../../src/chat-types'
+import type { ChatEvent, ChatGateStatus } from '@shared/types/chat-types'
 import { ChatService, type ChatServiceFactory } from './chat-service'
 import { ChatStore } from './chat-store'
 import { ChatVault, type ChatSecretCodec } from './chat-vault'

@@ -1,11 +1,11 @@
-import type { MailActionKind } from '../../src/mail-types'
-import { ownerFolderLabel, type MailboxFolderAccess, type PublicFolderNode } from '../../src/mailbox-owner-types'
-import { accessFromRights } from '../mail/mailbox-owner-store'
+import type { MailActionKind } from '@shared/types/mail-types'
+import { ownerFolderLabel, type MailboxFolderAccess, type PublicFolderNode } from '@shared/types/mailbox-owner-types'
+import { accessFromRights } from '../mail/mailbox-owners/mailbox-owner-store'
 import {
   accessRemovedMessage, downloadOwnerMessages, folderKind, MailboxAccessRemovedError, ownerLabels, ownerMessageId, ownerMessageLabels, ownerThreadId,
   recordOwnerItem, type OwnerSyncContext
-} from '../mail/mailbox-owner-sync'
-import { SenderIdentityError } from '../mail/sender-identity'
+} from '../mail/mailbox-owners/mailbox-owner-sync'
+import { SenderIdentityError } from '../mail/compose/sender-identity'
 import { autodiscoverRequest, parsePoxResponse, type PoxAlternativeMailbox } from './autodiscover'
 import { EwsClient, EwsError, MAIL_SYNC_PROPERTIES, type EwsFolder } from './ews-client'
 import { actionUpdate } from './ews-mail'

@@ -1,5 +1,5 @@
 import { isIP } from 'node:net'
-import type { ChatLoginFlows } from '../../src/chat-types'
+import type { ChatLoginFlows } from '@shared/types/chat-types'
 
 /**
  * Homeserver discovery, validation and password login. Discovery requests

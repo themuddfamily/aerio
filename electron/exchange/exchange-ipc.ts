@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { IpcMain } from 'electron'
-import type { MailAccountSummary } from '../../src/mail-types'
+import type { MailAccountSummary } from '@shared/types/mail-types'
 import type {
   ExchangeAccountInput, ExchangeAccountState, ExchangeCapabilities, ExchangeCredentialsUpdate, ExchangeDiscoverInput, ExchangeDiscoverResult, ExchangeResolution, ExchangeSnapshot
-} from '../../src/exchange-types'
+} from '@shared/types/exchange-types'
 import { autodiscover } from './autodiscover'
 import { EwsError, formatServerVersion, type EwsClient } from './ews-client'
 import { EwsAuthError, EwsHttpError, EwsNetworkError, EwsUnsupportedError, resolvedAuth } from './ews-transport'
@@ -18,7 +18,7 @@ const SYNC_INTERVAL_MS = 15 * 60_000
 const FLUSH_INTERVAL_MS = 60_000
 const INITIAL_SYNC_DELAY_MS = 30_000
 
-interface WorkerLike { request(command: import('../mail-protocol').MailWorkerCommand): Promise<unknown> }
+interface WorkerLike { request(command: import('../mail/worker/mail-protocol').MailWorkerCommand): Promise<unknown> }
 interface VaultLike {
   storeExchange(accountId: string, config: ExchangeAccountConfig): void
   exchangeCredential(accountId: string): ExchangeAccountConfig

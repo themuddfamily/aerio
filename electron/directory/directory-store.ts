@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { DirectoryEntry, DirectoryEntryKind } from '../../src/directory-types'
+import type { DirectoryEntry, DirectoryEntryKind } from '@shared/types/directory-types'
 
 // The offline address book (directory.sqlite): per-account copies of organization directory
 // entries, refreshed atomically. A refresh writes into `directory_staging` and only a complete

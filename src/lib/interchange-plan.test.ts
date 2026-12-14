@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { CalendarEvent, Contact } from '../types'
+import type { CalendarEvent, Contact } from '@shared/types/types'
 import { mergeContacts, planContactImport, planEventImport, preserveContactInterchangeFields, preserveEventInterchangeFields } from './interchange-plan'
-import { validContactInterchangeFields, validInterchangeEvent } from './interchange-validation'
+import { validContactInterchangeFields, validInterchangeEvent } from '@shared/util/interchange-validation'
 
 const contact = (overrides: Partial<Contact>): Contact => ({ id: 'id', name: 'Name', email: '', group: 'Personal', favorite: false, color: '#000', ...overrides })
 const event = (overrides: Partial<CalendarEvent>): CalendarEvent => ({

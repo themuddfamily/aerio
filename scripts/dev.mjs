@@ -67,8 +67,8 @@ async function stop(code = 0) {
   process.exitCode = code
 }
 
-spawnBuild('vite.main.config.ts')
-spawnBuild('vite.preload.config.ts')
+spawnBuild('config/vite.main.config.ts')
+spawnBuild('config/vite.preload.config.ts')
 const server = await createServer({ configFile: resolve(root, 'vite.config.ts') })
 await server.listen()
 server.printUrls()

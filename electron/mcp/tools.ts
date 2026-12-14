@@ -1,4 +1,4 @@
-import type { McpCapability, McpCapabilitySettings } from '../../src/mcp-types'
+import type { McpCapability, McpCapabilitySettings } from '@shared/types/mcp-types'
 
 /** The subset of JSON Schema (2020-12) Aerio's tool inputs use; `validateToolArguments` enforces all of it. */
 export type JsonSchema =

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ParsedMailMessage } from './database'
+import type { ParsedMailMessage } from './store/database'
 import { buildNewMailNotification } from './new-mail'
 
 const message = (overrides: Partial<ParsedMailMessage> = {}): ParsedMailMessage => ({

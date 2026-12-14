@@ -1,4 +1,4 @@
-import type { ChatMembership } from '../../../src/chat-types'
+import type { ChatMembership } from '@shared/types/chat-types'
 import type { ChatRoomUpdate } from '../chat-store'
 import type { ChatStoredEvent } from '../projection'
 

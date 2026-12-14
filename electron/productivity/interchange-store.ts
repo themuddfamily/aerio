@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { CalendarEvent } from '../../src/types'
-import type { InterchangeCalendar, InterchangeCalendarEvent, InterchangeSnapshot } from '../../src/interchange-types'
+import type { CalendarEvent } from '@shared/types/types'
+import type { InterchangeCalendar, InterchangeCalendarEvent, InterchangeSnapshot } from '@shared/types/interchange-types'
 
 interface PayloadRow { payload_json: string }
 

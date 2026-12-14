@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import type { ChatGateCheck, ChatGateStatus } from '../../src/chat-types'
+import type { ChatGateCheck, ChatGateStatus } from '@shared/types/chat-types'
 
 /**
- * The Chat enablement gate (docs/chat-implementation-proposal.md, step 1 and
+ * The Chat enablement gate (docs/design/chat-implementation-proposal.md, step 1 and
  * step 6). Chat navigation appears only when every check passes:
  *
  * - secure-storage: OS-backed credential encryption (no Linux `basic_text`).

@@ -1,4 +1,4 @@
-import type { ExchangeAccountInput, ExchangeAuthMethod, ExchangeAuthPreference } from '../../src/exchange-types'
+import type { ExchangeAccountInput, ExchangeAuthMethod, ExchangeAuthPreference } from '@shared/types/exchange-types'
 import { EwsClient } from './ews-client'
 import { assertSecureEndpoint } from './ews-transport'
 

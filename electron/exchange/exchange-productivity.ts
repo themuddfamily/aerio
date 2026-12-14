@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { CalendarEvent, Contact, RecurrenceEditScope } from '../../src/types'
-import type { ProviderProductivityData, SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '../../src/productivity-types'
-import type { ExchangeReviewItem, ExchangeResolution } from '../../src/exchange-types'
-import { occurrencesBefore } from '../../src/lib/recurrence'
-import { UnsupportedRecurrenceError } from '../../src/lib/provider-recurrence'
-import type { XmlElement } from '../productivity/dav-xml'
+import type { CalendarEvent, Contact, RecurrenceEditScope } from '@shared/types/types'
+import type { ProviderProductivityData, SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '@shared/types/productivity-types'
+import type { ExchangeReviewItem, ExchangeResolution } from '@shared/types/exchange-types'
+import { occurrencesBefore } from '@shared/calendar/recurrence'
+import { UnsupportedRecurrenceError } from '@shared/calendar/provider-recurrence'
+import type { XmlElement } from '../productivity/dav/dav-xml'
 import type { ProductivityStore } from '../productivity/store'
 import { EwsClient, EwsError, TRANSIENT_CODES, type EwsFolder } from './ews-client'
 import { EwsAuthError, EwsHttpError, EwsNetworkError } from './ews-transport'
@@ -43,7 +43,7 @@ export interface ExchangeProductivityOptions {
   changed?(): void
   pageSize?: number
   /** Calendars/contacts of attached shared or delegated mailboxes and subscribed public folders (E40). */
-  sharedFolders?(accountId: string): Promise<import('../mail/mailbox-owner-worker').OwnerProductivityFolder[]>
+  sharedFolders?(accountId: string): Promise<import('../mail/mailbox-owners/mailbox-owner-worker').OwnerProductivityFolder[]>
   diagnostic?(record: { level: 'info' | 'warn' | 'error'; event: string; accountId?: string; message?: string; details?: Record<string, unknown> }): void
 }
 
@@ -220,7 +220,7 @@ export class ExchangeProductivityService {
     }
     // Other mailboxes' folders (E40): a failure for one of them never stops the account's own sync.
     const shared = new Map<string, { name: string; readOnly: boolean }>()
-    let sharedFolders: import('../mail/mailbox-owner-worker').OwnerProductivityFolder[] = []
+    let sharedFolders: import('../mail/mailbox-owners/mailbox-owner-worker').OwnerProductivityFolder[] = []
     try { sharedFolders = await this.options.sharedFolders?.(accountId) ?? [] } catch { sharedFolders = [] }
     for (const entry of sharedFolders) {
       try {

@@ -9,8 +9,8 @@ const rootMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('react-dom/client', () => ({ default: { createRoot: rootMocks.createRoot } }))
-vi.mock('./App', () => ({ default: () => <div>Application root</div> }))
-vi.mock('./views/MessageWindow', () => ({ default: () => <div>Message window root</div> }))
+vi.mock('./app/App', () => ({ default: () => <div>Application root</div> }))
+vi.mock('./features/mail/MessageWindow', () => ({ default: () => <div>Message window root</div> }))
 
 async function start(search = '') {
   window.history.replaceState({}, '', `/${search}`)

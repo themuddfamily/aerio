@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { TeamsChatAdapter, TEAMS_CHANNEL_SCOPES, TEAMS_CHAT_SCOPES } from './teams'
 import type { ProviderChatSession } from './adapter'
-import type { ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatRoom } from '@shared/types/provider-chat-types'
 const session: ProviderChatSession = { account: { id: 'a', provider: 'teams', remoteUserId: 'user', name: 'Alice', status: 'ready', notificationPreviews: false }, secret: { microsoftAccountId: 'ms', email: 'alice@example.org', tenantId: 'tenant', channels: 'false' } }
 const room: ProviderChatRoom = { accountId: 'a', id: 'chat:c', name: 'Chat', kind: 'direct', unread: 1, canSend: true, canReadReceipt: true, threaded: false, resource: { chatId: 'c' } }
 const wire = { id: 'm', from: { user: { id: 'user', displayName: 'Alice' } }, createdDateTime: '2026-01-01T00:00:00Z', body: { contentType: 'html', content: '<p>Hello &amp; bye</p><script>danger()</script>' } }

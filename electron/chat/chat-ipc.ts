@@ -1,5 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import type { ChatAccountPreferences, ChatPasswordLoginInput, ChatSnapshot } from '../../src/chat-types'
+import type { ChatAccountPreferences, ChatPasswordLoginInput, ChatSnapshot } from '@shared/types/chat-types'
 import type { ChatService } from './chat-service'
 
 /**

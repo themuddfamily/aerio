@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { MailAccountSummary, MailAttachment } from '../../src/mail-types'
-import { MailDatabase, type ParsedMailMessage } from './database'
+import type { MailAccountSummary, MailAttachment } from '@shared/types/mail-types'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
 import { normalizeContactHistoryQuery } from './contact-history'
-import { normalizeAttachmentQuery } from './attachment-index'
+import { normalizeAttachmentQuery } from './attachments/attachment-index'
 
 const directories: string[] = []
 

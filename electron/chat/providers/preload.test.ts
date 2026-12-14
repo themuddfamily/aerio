@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ api: {} as any, invoke: vi.fn(async () => undefined), on: vi.fn(), removeListener: vi.fn() }))
 vi.mock('electron', () => ({ contextBridge: { exposeInMainWorld: (_name: string, api: unknown) => { mocks.api = api } }, ipcRenderer: { invoke: mocks.invoke, on: mocks.on, removeListener: mocks.removeListener } }))
-import '../../preload'
+import '../../preload/preload'
 it('exposes only normalized provider commands and removes event listeners', async () => {
   const api = mocks.api.providerChat
   await api.connect('teams', { channels: true }, 'a'); expect(mocks.invoke).toHaveBeenLastCalledWith('provider-chat:connect', 'teams', { channels: true }, 'a')

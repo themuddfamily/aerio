@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ProviderChatAccount, ProviderChatEvent, ProviderChatId, ProviderChatMessage, ProviderChatPage, ProviderChatSnapshot } from '../../../src/provider-chat-types'
+import type { ProviderChatAccount, ProviderChatEvent, ProviderChatId, ProviderChatMessage, ProviderChatPage, ProviderChatSnapshot } from '@shared/types/provider-chat-types'
 import { ChatCacheCipher } from '../cache-crypto'
 import type { ChatVault } from '../chat-vault'
 import { ProviderChatError, type ProviderChatAdapter, type ProviderChatSession } from './adapter'

@@ -1,0 +1,9 @@
+/* S/MIME reuses the OpenPGP layouts; only certificate details are new. */
+.smime-certificate-details { font-size: 12px; color: var(--text-soft); }
+.smime-certificate-details > summary { cursor: pointer; color: var(--muted); }
+.smime-certificate-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0; }
+.smime-certificate-details dt { color: var(--muted); }
+.smime-certificate-details dd { margin: 0; overflow-wrap: anywhere; }
+.smime-certificate-details code { font-size: 11px; }
+.smime-chain { margin: 2px 0 0; padding-left: 18px; }
+

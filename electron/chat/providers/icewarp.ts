@@ -1,6 +1,6 @@
-import type { ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 import type { ProviderChatAdapter, ProviderChatConnection, ProviderChatSession } from './adapter'
-import { IceWarpApi, IceWarpApiError, iceWarpId, iceWarpServer, iceWarpText, iceWarpTimestamp, type IceWarpObject } from '../../icewarp-api'
+import { IceWarpApi, IceWarpApiError, iceWarpId, iceWarpServer, iceWarpText, iceWarpTimestamp, type IceWarpObject } from './icewarp-api'
 
 /** TeamChat rooms and threaded text through IceWarp's actual user API; no admin API or REST bridge. */
 export class IceWarpChatAdapter implements ProviderChatAdapter {

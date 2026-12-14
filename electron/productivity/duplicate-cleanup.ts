@@ -3,22 +3,22 @@ import type {
   DuplicateCleanupEntry, DuplicateExclusion, DuplicateGroup, DuplicateItem, DuplicateKind,
   DuplicateRemovalItemResult, DuplicateRemovalRequest, DuplicateRemovalResult, DuplicateScanRequest, DuplicateScanResult, DuplicateScopeOwner,
   DuplicateUndoItemResult, DuplicateUndoResult, DuplicateReasonCode, DuplicateConfidence
-} from '../../src/duplicate-cleanup-types'
-import type { InterchangeSnapshot } from '../../src/interchange-types'
-import type { MailAccountSummary, MailLabel } from '../../src/mail-types'
-import type { LocalModuleSnapshot, ProductivitySnapshot, SyncedCalendarEvent } from '../../src/productivity-types'
-import type { ProviderTaskInput, TaskEntity, TaskLocalMetadata, TaskSnapshot } from '../../src/task-provider-types'
-import type { CalendarEvent } from '../../src/types'
-import { duplicateReasons } from '../../src/lib/duplicate-grouping'
+} from '@shared/types/duplicate-cleanup-types'
+import type { InterchangeSnapshot } from '@shared/types/interchange-types'
+import type { MailAccountSummary, MailLabel } from '@shared/types/mail-types'
+import type { LocalModuleSnapshot, ProductivitySnapshot, SyncedCalendarEvent } from '@shared/types/productivity-types'
+import type { ProviderTaskInput, TaskEntity, TaskLocalMetadata, TaskSnapshot } from '@shared/types/task-provider-types'
+import type { CalendarEvent } from '@shared/types/types'
+import { duplicateReasons } from '@shared/util/duplicate-grouping'
 import type { MailDuplicateItem, MailDuplicateScan, MailDuplicateScope, MailDuplicateTrashInput, MailDuplicateTrashResult } from '../mail/mail-duplicates'
-import { eventRevision, findEventDuplicates, type EventCalendarRef, type EventDuplicateItem } from './event-duplicates'
-import { findLocalTaskDuplicates, findProviderTaskDuplicates, localTaskRevision, providerTaskRevision, type TaskDuplicateItem } from './task-duplicates'
+import { eventRevision, findEventDuplicates, type EventCalendarRef, type EventDuplicateItem } from './calendar/event-duplicates'
+import { findLocalTaskDuplicates, findProviderTaskDuplicates, localTaskRevision, providerTaskRevision, type TaskDuplicateItem } from './tasks/task-duplicates'
 import type { DuplicateCleanupStore, JournalEvent, JournalMailOperation, JournalTask, JournalTaskDelete, StoredDuplicateCleanupEntry } from './duplicate-cleanup-store'
 
 // Duplicate cleanup service (E32). Scans are cached in memory with each item's revision;
 // removal re-checks every item (and the kept copy) against current data, skips stale ones,
 // and removes the rest through the owners' normal write paths. Each removal is journaled
-// so it can be undone. See docs/duplicate-cleanup.md.
+// so it can be undone. See docs/features/contacts/duplicate-cleanup.md.
 
 export interface DuplicateCleanupDeps {
   store: Pick<DuplicateCleanupStore, 'saveEntry' | 'entry' | 'entries' | 'dismissals' | 'saveDismissal' | 'deleteDismissal'>

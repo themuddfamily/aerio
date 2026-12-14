@@ -29,4 +29,4 @@ jobs:
         id: check
         env:
           VERSION_MANIFESTS: ${{ inputs.manifests }}
-        run: node scripts/version-build-gate.mjs
+        run: node scripts/release/version-build-gate.mjs

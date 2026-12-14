@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 import { ProviderChatError, type ProviderChatAdapter, type ProviderChatConnection, type ProviderChatSession } from './adapter'
 
 type ObjectValue = Record<string, any>

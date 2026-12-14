@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MailDatabase, type ParsedMailMessage } from './database'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
 import { messageIdFromMime, normalizeMessageId, replyMatchesWatch, watchExpiryDue, type ReplyCandidate } from './reply-watches'
 
 const directories: string[] = []

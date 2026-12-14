@@ -1,4 +1,4 @@
-import type { DuplicateKind, DuplicateRemovalRequest, DuplicateScanRequest } from '../../src/duplicate-cleanup-types'
+import type { DuplicateKind, DuplicateRemovalRequest, DuplicateScanRequest } from '@shared/types/duplicate-cleanup-types'
 import type { DuplicateCleanupService } from './duplicate-cleanup'
 
 interface IpcRegistrar {

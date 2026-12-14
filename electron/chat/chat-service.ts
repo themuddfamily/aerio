@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type {
   ChatAccountPreferences, ChatAccountSummary, ChatDeviceSummary, ChatEvent, ChatGateStatus, ChatLoginFlows, ChatPasswordLoginInput,
   ChatSearchResult, ChatSnapshot, ChatTimelineItem, ChatTimelinePage, ChatVerificationState
-} from '../../src/chat-types'
+} from '@shared/types/chat-types'
 import { ChatCacheCipher } from './cache-crypto'
 import { DEFAULT_CHAT_PREFERENCES, type ChatAccountRecord, type ChatMediaRecord, type ChatStore } from './chat-store'
 import type { ChatVault } from './chat-vault'

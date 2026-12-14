@@ -1,4 +1,4 @@
-import type { MailProviderId } from '../../src/mail-types'
+import type { MailProviderId } from '@shared/types/mail-types'
 
 // Mailbox-settings permissions shared by server-side rules (Gmail filters,
 // Outlook inbox rules) and automatic replies. Accounts connected before these

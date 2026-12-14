@@ -1,4 +1,4 @@
-import type { ProviderProductivityData, ProviderProductivitySyncResult, ProductivityProvider } from '../../src/productivity-types'
+import type { ProviderProductivityData, ProviderProductivitySyncResult, ProductivityProvider } from '@shared/types/productivity-types'
 
 export interface ProductivityConnector {
   readonly provider: ProductivityProvider

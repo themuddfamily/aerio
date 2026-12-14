@@ -1,8 +1,8 @@
-import type { MailProviderId } from '../../src/mail-types'
+import type { MailProviderId } from '@shared/types/mail-types'
 import type {
   DirectoryAccessLevel, DirectoryAccountSearchStatus, DirectoryAccountState, DirectoryEntry, DirectoryEntryKind, DirectoryGroupMembers,
   DirectorySearchRequest, DirectorySearchResult, DirectorySnapshot
-} from '../../src/directory-types'
+} from '@shared/types/directory-types'
 import type { EwsClient } from '../exchange/ews-client'
 import {
   DirectoryPermissionError, DirectoryUnavailableError, EwsDirectoryBackend, EwsRoomCache, GOOGLE_DIRECTORY_SCOPE, GOOGLE_NO_DIRECTORY_MESSAGE,

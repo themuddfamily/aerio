@@ -1,19 +1,19 @@
-import { singleProviderReminder } from '../../src/lib/event-reminders'
-import type { CalendarEvent, Contact } from '../../src/types'
-import type { ProviderProductivityData, ProviderProductivitySyncResult, SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '../../src/productivity-types'
+import { singleProviderReminder } from '@shared/calendar/event-reminders'
+import type { CalendarEvent, Contact } from '@shared/types/types'
+import type { ProviderProductivityData, ProviderProductivitySyncResult, SyncedCalendar, SyncedCalendarEvent, SyncedContact } from '@shared/types/productivity-types'
 import { ProductivityApiError, retryingJson, type ProductivityConnector } from './connector'
-import { addDaysIso, eventRecurrenceRule, formatRecurrenceRule, isAllDayEvent, occurrenceKey, occurrencesBefore, parseRecurrenceRule, wallParts, isoDay } from '../../src/lib/recurrence'
-import { shiftSeriesTiming } from '../../src/lib/recurrence-edit'
-import { graphRecurrenceToRule, ruleToGraphRecurrence, type GraphRecurrence } from '../../src/lib/provider-recurrence'
-import { isIanaTimeZone, resolveTimeZoneName, wallTimeInZone, windowsTimeZoneName } from '../../src/lib/time-zones'
-import { eventAttendees, fromGraphAttendee, participant, toGraphAttendee, withAttendees, type GraphAttendee } from '../../src/lib/event-attendees'
-import type { EventResponseInput } from '../../src/invitation-types'
-import { mapMicrosoftRichContact, microsoftRichContactBody, microsoftRichContactSelect, type GraphRichContact } from './microsoft-contacts'
-import { conferenceWrite } from '../../src/lib/online-meetings'
+import { addDaysIso, eventRecurrenceRule, formatRecurrenceRule, isAllDayEvent, occurrenceKey, occurrencesBefore, parseRecurrenceRule, wallParts, isoDay } from '@shared/calendar/recurrence'
+import { shiftSeriesTiming } from '@shared/calendar/recurrence-edit'
+import { graphRecurrenceToRule, ruleToGraphRecurrence, type GraphRecurrence } from '@shared/calendar/provider-recurrence'
+import { isIanaTimeZone, resolveTimeZoneName, wallTimeInZone, windowsTimeZoneName } from '@shared/calendar/time-zones'
+import { eventAttendees, fromGraphAttendee, participant, toGraphAttendee, withAttendees, type GraphAttendee } from '@shared/calendar/event-attendees'
+import type { EventResponseInput } from '@shared/types/invitation-types'
+import { mapMicrosoftRichContact, microsoftRichContactBody, microsoftRichContactSelect, type GraphRichContact } from './contacts/microsoft-contacts'
+import { conferenceWrite } from '@shared/calendar/online-meetings'
 import {
   assertConferenceCreatable, assertConferenceRemovable, graphOnlineMeetingSelect, graphTeamsMeeting, mapGraphConference, microsoftConferenceSupport,
   type GraphOnlineMeetingFields
-} from './online-meetings'
+} from './meetings/online-meetings'
 
 interface GraphPage<T> { value: T[]; '@odata.nextLink'?: string; '@odata.deltaLink'?: string }
 interface GraphCalendar {

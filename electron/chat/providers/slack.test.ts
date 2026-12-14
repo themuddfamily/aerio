@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SlackChatAdapter } from './slack'
 import type { ProviderChatSession } from './adapter'
-import type { ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatRoom } from '@shared/types/provider-chat-types'
 
 const session = (): ProviderChatSession => ({ account: { id: 'local-1', provider: 'slack', remoteUserId: 'T123:U123', name: 'Workspace', status: 'ready', notificationPreviews: false }, secret: { token: 'xoxp-private-token', teamId: 'T123', userId: 'U123', tokenKind: 'user' } })
 const room = (): ProviderChatRoom => ({ accountId: 'local-1', id: 'C123', name: 'general', kind: 'channel', unread: 0, canSend: true, canReadReceipt: true, threaded: true, resource: { channel: 'C123', teamId: 'T123' } })

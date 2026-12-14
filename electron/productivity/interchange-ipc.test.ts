@@ -28,8 +28,8 @@ vi.mock('electron', () => ({
 import { ProductivityStore } from './store'
 import { InterchangeStore } from './interchange-store'
 import { registerCalendarContactInterchange } from './interchange-ipc'
-import type { FeedResult } from './calendar-subscriptions'
-import type { InterchangeSnapshot } from '../../src/interchange-types'
+import type { FeedResult } from './calendar/calendar-subscriptions'
+import type { InterchangeSnapshot } from '@shared/types/interchange-types'
 
 const ics = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Team\r\nBEGIN:VEVENT\r\nUID:u1\r\nDTSTART;TZID=Europe/Paris:20260601T090000\r\nDTEND;TZID=Europe/Paris:20260601T100000\r\nSUMMARY:Sync\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
 const invoke = async <T>(channel: string, ...args: unknown[]) => await mocks.handlers.get(channel)!({ sender: {} }, ...args) as T

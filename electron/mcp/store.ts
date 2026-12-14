@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import type { McpSettings } from '../../src/mcp-types'
+import type { McpSettings } from '@shared/types/mcp-types'
 
 export const MCP_TOKEN_PREFIX = 'aerio_mcp_'
 const SEND_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000

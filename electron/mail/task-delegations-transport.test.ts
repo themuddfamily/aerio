@@ -5,11 +5,11 @@ import { join, relative } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { generate } from 'selfsigned'
 import { describe, expect, it } from 'vitest'
-import { MailDatabase } from './database'
-import { ImapSmtpClient } from './imap-client'
-import { createCalendarMimeBuffer } from './mime-builder'
-import { calendarPartsFromRaw } from './invitation-parts'
-import { parseTaskItip } from '../../src/lib/task-delegation-itip'
+import { MailDatabase } from './store/database'
+import { ImapSmtpClient } from './providers/imap-client'
+import { createCalendarMimeBuffer } from './compose/mime-builder'
+import { calendarPartsFromRaw } from './messages/invitation-parts'
+import { parseTaskItip } from '@shared/tasks/task-delegation-itip'
 const { SMTPServer } = createRequire(import.meta.url)('smtp-server')
 describe('task request mail transport fixture', () => {
   it('delivers request, acceptance and completion over real authenticated TLS SMTP and recognizes received MIME', async () => {

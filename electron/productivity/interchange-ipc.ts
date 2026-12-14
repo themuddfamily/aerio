@@ -2,17 +2,17 @@ import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
-import type { CalendarEvent, Contact } from '../../src/types'
+import type { CalendarEvent, Contact } from '@shared/types/types'
 import type {
   CalendarImportPreview, ContactExportFormat, ContactImportPreview, InterchangeCalendar, InterchangeSnapshot, LocalCalendarTarget
-} from '../../src/interchange-types'
-import { icsEventToCalendarEvent, parseIcs, serializeIcs } from '../../src/lib/ics'
-import { parseVCards, serializeVCards } from '../../src/lib/vcard'
-import { parseCsv, serializeContactsCsv } from '../../src/lib/contact-csv'
-import { validInterchangeEvent } from '../../src/lib/interchange-validation'
+} from '@shared/types/interchange-types'
+import { icsEventToCalendarEvent, parseIcs, serializeIcs } from '@shared/formats/ics'
+import { parseVCards, serializeVCards } from '@shared/formats/vcard'
+import { parseCsv, serializeContactsCsv } from '@shared/contacts/contact-csv'
+import { validInterchangeEvent } from '@shared/util/interchange-validation'
 import type { ProductivityStore } from './store'
 import type { InterchangeStore } from './interchange-store'
-import { createSubscription, dueSubscriptions, fetchCalendarFeed, refreshSubscription } from './calendar-subscriptions'
+import { createSubscription, dueSubscriptions, fetchCalendarFeed, refreshSubscription } from './calendar/calendar-subscriptions'
 
 export const IMPORT_MAX_BYTES = 20 * 1024 * 1024
 const MAX_IMPORT_EVENTS = 20_000

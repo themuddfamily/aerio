@@ -1,4 +1,4 @@
-import type { ChatRoomSummary } from '../../src/chat-types'
+import type { ChatRoomSummary } from '@shared/types/chat-types'
 import type { ChatAccountRecord } from './chat-store'
 import type { ChatStoredEvent } from './projection'
 import { relationOf } from './projection'

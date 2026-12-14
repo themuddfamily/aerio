@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { MailContactHistoryItem, MailContactHistoryPage, MailContactHistoryQuery } from '../../src/mail-types'
-import { VISIBLE_MESSAGE_WHERE, normalizeParticipants, participantSql } from './attachment-index'
+import type { MailContactHistoryItem, MailContactHistoryPage, MailContactHistoryQuery } from '@shared/types/mail-types'
+import { VISIBLE_MESSAGE_WHERE, normalizeParticipants, participantSql } from './attachments/attachment-index'
 
 // A contact's communication history: cached messages sent by or to any of its addresses across
 // the chosen accounts. Like the attachments workspace, this reads cached metadata only. Messages

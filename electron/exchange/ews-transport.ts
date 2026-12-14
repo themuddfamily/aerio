@@ -1,7 +1,7 @@
 import { Agent as HttpAgent, request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
-import { proxyEnvironment } from '../network-proxy-runtime'
-import type { ExchangeAuthMethod, ExchangeAuthPreference } from '../../src/exchange-types'
+import { proxyEnvironment } from '../network-proxy/network-proxy-runtime'
+import type { ExchangeAuthMethod, ExchangeAuthPreference } from '@shared/types/exchange-types'
 import { authenticateMessage, negotiateMessage, NtlmError, parseChallengeMessage } from './ntlm'
 
 // HTTP transport for EWS and Autodiscover. NTLM authenticates a TCP connection rather than a

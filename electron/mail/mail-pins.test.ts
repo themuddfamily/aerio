@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { MailAccountSummary, MailQuery } from '../../src/mail-types'
-import { MailDatabase, type ParsedMailMessage } from './database'
+import type { MailAccountSummary, MailQuery } from '@shared/types/mail-types'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
 import { decodeMailThreadCursor, encodeMailThreadCursor } from './mail-pins'
-import { applyPendingProfileRestore, createProfileBackup, previewProfileBackup, stageProfileRestore } from '../profile-backup'
-import { PROFILE_BACKUP_LAYOUT } from '../profile-backup-layout'
+import { applyPendingProfileRestore, createProfileBackup, previewProfileBackup, stageProfileRestore } from '../profile-backup/profile-backup'
+import { PROFILE_BACKUP_LAYOUT } from '../profile-backup/profile-backup-layout'
 
 const directories: string[] = []
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) })

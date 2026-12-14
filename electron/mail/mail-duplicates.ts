@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import PostalMime from 'postal-mime'
-import type { DuplicateConfidence, DuplicateExclusion, DuplicateItem, DuplicateReasonCode } from '../../src/duplicate-cleanup-types'
-import type { MailProviderId, PendingOperation } from '../../src/mail-types'
-import { DuplicateUnion, normalizeText, suggestedKeeper } from '../../src/lib/duplicate-grouping'
-import type { MailDatabase } from './database'
+import type { DuplicateConfidence, DuplicateExclusion, DuplicateItem, DuplicateReasonCode } from '@shared/types/duplicate-cleanup-types'
+import type { MailProviderId, PendingOperation } from '@shared/types/mail-types'
+import { DuplicateUnion, normalizeText, suggestedKeeper } from '@shared/util/duplicate-grouping'
+import type { MailDatabase } from './store/database'
 
 // Existing-mail duplicate scanner (E32). Messages are only compared inside one location:
 // a Gmail account (labels are views of one message, never separate copies) or one

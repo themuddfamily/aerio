@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron'
-import type { ProviderChatId } from '../../../src/provider-chat-types'
+import type { ProviderChatId } from '@shared/types/provider-chat-types'
 import type { ProviderChatRuntime } from './runtime'
 
 const id = (value: unknown) => { if (typeof value !== 'string' || !value || value.length > 12_000) throw new Error('Invalid Chat identity'); return value }

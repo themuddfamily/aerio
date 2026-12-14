@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, typ
 import {
   currentKeymapPlatform, matchKeymapCommand, resolveKeymap, shortcutLabel,
   type KeymapContext, type KeymapOverrides, type KeymapPlatform, type ResolvedKeymap
-} from './keymap'
+} from '@shared/settings/keymap'
 
 interface KeymapValue {
   keymap: ResolvedKeymap

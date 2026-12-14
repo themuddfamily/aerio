@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import { MailDatabase, type ParsedMailMessage } from './database'
-import { unifiedViewAccountIds } from '../../src/lib/mail-unified-views'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
+import { unifiedViewAccountIds } from '@shared/mail/mail-unified-views'
 
 describe('unified account subset database scope', () => {
   it('never returns omitted accounts through search, pagination, unread counts or drafts, including an empty subset', () => {

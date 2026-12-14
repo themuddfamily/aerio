@@ -1,4 +1,4 @@
-import type { ProviderChatAccount, ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatAccount, ProviderChatDescriptor, ProviderChatMessage, ProviderChatPage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 
 export type ProviderChatSecret = Record<string, string>
 export interface ProviderChatSession { account: ProviderChatAccount; secret: ProviderChatSecret }

@@ -1,4 +1,4 @@
-import type { XmlElement } from '../productivity/dav-xml'
+import type { XmlElement } from '../productivity/dav/dav-xml'
 import { EwsHttpError, EwsNetworkError, EwsTransport, type EwsCredentials, type HttpResult } from './ews-transport'
 import {
   attr, DISTINGUISHED_FOLDERS, element, escapeXml, fieldUris, folderIdXml, itemIdXml, m, parseEnvelope, readFolderId, readItemId, responseMessages, soapEnvelope, t, tBool,

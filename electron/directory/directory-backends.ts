@@ -1,4 +1,4 @@
-import type { DirectoryBackendId, DirectoryEntry, DirectoryEntryKind } from '../../src/directory-types'
+import type { DirectoryBackendId, DirectoryEntry, DirectoryEntryKind } from '@shared/types/directory-types'
 import type { EwsClient } from '../exchange/ews-client'
 import { EwsError } from '../exchange/ews-client'
 import { expandDistributionList, findPeople, listRooms, resolveNames, type EwsDirectoryMailbox, type EwsPersona } from '../exchange/ews-directory'

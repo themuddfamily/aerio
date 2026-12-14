@@ -1,6 +1,6 @@
 import sanitizeHtml from 'sanitize-html'
 import { decodeHTML } from 'entities'
-import type { ProviderChatMessage, ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatMessage, ProviderChatRoom } from '@shared/types/provider-chat-types'
 import { ProviderChatError, type ProviderChatAdapter, type ProviderChatSession } from './adapter'
 
 export const TEAMS_CHAT_SCOPES = ['Chat.ReadWrite', 'ChatMessage.Send']

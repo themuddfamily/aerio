@@ -1,9 +1,9 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App'
-import { ContextMenuProvider } from './components/ContextMenu'
-import MessageWindow from './views/MessageWindow'
-import './styles.css'
+import App from './app/App'
+import { ContextMenuProvider } from './ui/ContextMenu'
+import MessageWindow from './features/mail/MessageWindow'
+import './styles/index.css'
 
 const Root = new URLSearchParams(window.location.search).get('view') === 'message' ? MessageWindow : App
 

@@ -3,8 +3,8 @@ import { client, jid, xml, type Options } from '@xmpp/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { XmppChatAdapter } from './xmpp'
 import type { ProviderChatSession } from './adapter'
-import { proxyUrlForHost } from '../../network-proxy-runtime'
-vi.mock('../../network-proxy-runtime', () => ({ proxyUrlForHost: vi.fn() }))
+import { proxyUrlForHost } from '../../network-proxy/network-proxy-runtime'
+vi.mock('../../network-proxy/network-proxy-runtime', () => ({ proxyUrlForHost: vi.fn() }))
 const ns = { roster: 'jabber:iq:roster', disco: 'http://jabber.org/protocol/disco#info', muc: 'http://jabber.org/protocol/muc', user: 'http://jabber.org/protocol/muc#user', mam: 'urn:xmpp:mam:2', forward: 'urn:xmpp:forward:0', delay: 'urn:xmpp:delay', rsm: 'http://jabber.org/protocol/rsm' }
 const adapters: XmppChatAdapter[] = []
 afterEach(() => { adapters.splice(0).forEach((adapter) => adapter.suspend()); vi.mocked(proxyUrlForHost).mockReset() })

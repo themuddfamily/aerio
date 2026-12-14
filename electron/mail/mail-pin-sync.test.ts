@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MailDatabase, type ParsedMailMessage } from './database'
-import { AERIO_PIN_LABEL, imapPinSupport } from '../../src/mail-pin-sync-types'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
+import { AERIO_PIN_LABEL, imapPinSupport } from '@shared/types/mail-pin-sync-types'
 
 const directories: string[] = [], open: MailDatabase[] = []
 const supported = imapPinSupport({ permanentFlags: new Set(['\\*']) })

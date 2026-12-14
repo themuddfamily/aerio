@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { DuplicateCleanupEntry, DuplicateDismissal } from '../../src/duplicate-cleanup-types'
-import type { TaskEntity } from '../../src/task-provider-types'
-import type { CalendarEvent, Task } from '../../src/types'
+import type { DuplicateCleanupEntry, DuplicateDismissal } from '@shared/types/duplicate-cleanup-types'
+import type { TaskEntity } from '@shared/types/task-provider-types'
+import type { CalendarEvent, Task } from '@shared/types/types'
 
 // Duplicate cleanup journal and "Not duplicates" decisions (E32). Stored in productivity.sqlite
 // next to the contact merge journal, so profile backups include them.

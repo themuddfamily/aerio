@@ -1,7 +1,7 @@
 // Duplicate detection and merge planning for calendar and contact imports. Pure functions so the
 // preview in the renderer and the tests agree on exactly what an import will do.
-import type { CalendarEvent, Contact, ContactField } from '../types'
-import { eventIdentity } from './ics'
+import type { CalendarEvent, Contact, ContactField } from '@shared/types/types'
+import { eventIdentity } from '@shared/formats/ics'
 
 export type ContactDuplicateStrategy = 'merge' | 'skip' | 'create'
 export type EventDuplicateStrategy = 'update' | 'skip' | 'create'

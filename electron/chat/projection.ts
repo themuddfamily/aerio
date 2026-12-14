@@ -1,4 +1,4 @@
-import type { ChatMediaReference, ChatOutboxKind, ChatOutboxState, ChatReaction, ChatTimelineItem, ChatTimelineKind } from '../../src/chat-types'
+import type { ChatMediaReference, ChatOutboxKind, ChatOutboxState, ChatReaction, ChatTimelineItem, ChatTimelineKind } from '@shared/types/chat-types'
 
 /**
  * Derives the visible timeline from immutable stored events. Edits, replies,

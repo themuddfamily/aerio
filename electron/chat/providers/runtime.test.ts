@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ChatVault } from '../chat-vault'
 import { ProviderChatError, type ProviderChatAdapter } from './adapter'
 import { ProviderChatRuntime } from './runtime'
-import type { ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatRoom } from '@shared/types/provider-chat-types'
 
 const directories: string[] = [], runtimes: ProviderChatRuntime[] = []
 afterEach(() => { runtimes.forEach((runtime) => { try { runtime.close() } catch {} }); runtimes.length = 0; directories.forEach((directory) => rmSync(directory, { recursive: true, force: true })); directories.length = 0 })

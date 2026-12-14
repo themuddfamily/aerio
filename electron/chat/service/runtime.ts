@@ -7,7 +7,7 @@ import {
   type ShowSasCallbacks, type VerificationRequest, type Verifier
 } from 'matrix-js-sdk/lib/crypto-api/index.js'
 import { logger } from 'matrix-js-sdk/lib/logger.js'
-import type { ChatDeviceSummary, ChatRecoveryState, ChatTrustState, ChatVerificationPhase, ChatVerificationState } from '../../../src/chat-types'
+import type { ChatDeviceSummary, ChatRecoveryState, ChatTrustState, ChatVerificationPhase, ChatVerificationState } from '@shared/types/chat-types'
 import type { ChatSyncBatch } from '../chat-store'
 import { mediaDownloadPath, readBoundedBody } from '../media'
 import { ChatServiceError, mapMatrixEvent, mapRoom, serializeServiceError } from './event-mapping'

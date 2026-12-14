@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { MailAccountSummary } from '../../src/mail-types'
-import { MailDatabase, type ParsedMailMessage } from './database'
+import type { MailAccountSummary } from '@shared/types/mail-types'
+import { MailDatabase, type ParsedMailMessage } from './store/database'
 import { normalizedContentHash, scanMailDuplicates } from './mail-duplicates'
 
 const directories: string[] = []

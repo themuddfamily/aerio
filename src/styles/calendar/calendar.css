@@ -1,0 +1,330 @@
+/* Calendar */
+.calendar-sidebar {
+  padding-top: 14px;
+}
+
+.mini-calendar {
+  padding: 8px 7px 16px;
+}
+
+.mini-calendar header {
+  padding: 3px 5px 12px;
+  font-size: 11px;
+}
+
+.mini-weekdays, .mini-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.mini-weekdays span {
+  padding-bottom: 5px;
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 650;
+}
+
+.mini-days button {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--text-soft);
+  background: transparent;
+  font-size: 9.5px;
+}
+
+.mini-days button:hover, .mini-days button.selected {
+  background: var(--accent-soft);
+}
+
+.mini-days button.today {
+  color: white;
+  background: var(--accent);
+}
+
+.mini-days button.muted {
+  color: var(--muted);
+}
+
+.calendar-toggle {
+  font-size: 11px;
+}
+
+.calendar-check {
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid;
+  border-radius: 5px;
+  color: white;
+}
+
+.up-next-card {
+  margin: 12px 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.eyebrow {
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.up-next-card button {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 0 0;
+  background: transparent;
+  text-align: left;
+}
+
+.up-next-card button > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.up-next-card strong {
+  font-size: 10px;
+}
+
+.up-next-card small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.module-panel {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.calendar-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.calendar-title-actions h1 {
+  margin-left: 8px;
+}
+
+.month-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(90px, 1fr));
+  grid-template-rows: 32px repeat(6, minmax(76px, 1fr));
+  overflow: auto;
+}
+
+.weekday-heading {
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+  text-transform: uppercase;
+}
+
+.month-day {
+  min-width: 0;
+  padding: 5px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.month-day:hover {
+  background: var(--surface-2);
+}
+
+.month-day.outside {
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+}
+
+.month-day.outside .day-number {
+  color: var(--muted);
+}
+
+.day-number {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 10px;
+}
+
+.day-number.today {
+  color: white;
+  background: var(--accent);
+  font-weight: 700;
+}
+
+.calendar-event, .time-event {
+  --event-color: var(--accent);
+  width: 100%;
+  display: block;
+  margin-bottom: 3px;
+  padding: 4px 6px;
+  border-left: 3px solid var(--event-color);
+  border-radius: 5px;
+  overflow: hidden;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--event-color) 13%, var(--surface));
+  font-size: 9px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-event span {
+  margin-right: 5px;
+  color: var(--text-soft);
+  font-size: 8px;
+}
+
+.more-events {
+  padding-left: 5px;
+  color: var(--muted);
+  font-size: 8.5px;
+}
+
+.time-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.time-grid-header, .time-row {
+  display: grid;
+  grid-template-columns: 58px repeat(var(--days, 7), minmax(120px, 1fr));
+}
+
+.time-grid-header {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  min-height: 55px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.time-grid-header > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+
+.time-grid-header strong {
+  color: var(--muted);
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.time-grid-header span {
+  font-size: 17px;
+}
+
+.time-grid-header .today span {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: white;
+  background: var(--accent);
+}
+
+.time-row {
+  min-height: 64px;
+}
+
+.time-row > time {
+  padding: 6px 9px 0 0;
+  color: var(--muted);
+  font-size: 9px;
+  text-align: right;
+}
+
+.time-slot {
+  position: relative;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.time-event {
+  min-height: 47px;
+  margin: 3px;
+  width: calc(100% - 6px);
+  white-space: normal;
+}
+
+.time-event strong, .time-event span {
+  display: block;
+}
+
+.time-event span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.agenda-list {
+  flex: 1;
+  padding: 20px clamp(20px, 5vw, 70px);
+  overflow-y: auto;
+  background: var(--surface-2);
+}
+
+.agenda-row {
+  width: 100%;
+  min-height: 82px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 9px;
+  padding: 13px 17px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+}
+
+.agenda-date {
+  width: 40px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+}
+
+.agenda-date strong { font-size: 20px; }
+.agenda-date span { color: var(--muted); font-size: 9px; text-transform: uppercase; }
+.event-line { width: 3px; height: 41px; border-radius: 3px; }
+.agenda-row h3 { margin: 0 0 6px; font-size: 12px; }
+.agenda-row p { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--muted); font-size: 9.5px; }
+.attendee-count { display: flex; gap: 5px; color: var(--muted); font-size: 9px; }
+

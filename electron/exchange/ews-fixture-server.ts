@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { createHmac, randomBytes } from 'node:crypto'
-import { parseXml, type XmlElement } from '../productivity/dav-xml'
+import { parseXml, type XmlElement } from '../productivity/dav/dav-xml'
 import { AV, encodeAvPairs, fileTime, ntowfV2, parseAuthenticateMessage } from './ntlm'
 import { escapeXml, MESSAGES_NS, SOAP_NS, TYPES_NS } from './ews-xml'
 

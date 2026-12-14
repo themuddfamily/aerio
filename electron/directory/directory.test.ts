@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DirectoryEntry } from '../../src/directory-types'
+import type { DirectoryEntry } from '@shared/types/directory-types'
 import { EwsClient } from '../exchange/ews-client'
 import { EwsFixtureServer } from '../exchange/ews-fixture-server'
 import { GOOGLE_DIRECTORY_SCOPE, GRAPH_DIRECTORY_SCOPES, GRAPH_RESOURCE_SCOPES, mergeEntries, type FetchLike } from './directory-backends'
@@ -460,8 +460,8 @@ describe('directory IPC', () => {
 
 describe('profile backups', () => {
   it('leave the rebuildable directory cache out and say so in the manifest exclusions', async () => {
-    const { PROFILE_BACKUP_LAYOUT } = await import('../profile-backup-layout')
-    const { PROFILE_BACKUP_EXCLUSIONS } = await import('../profile-backup')
+    const { PROFILE_BACKUP_LAYOUT } = await import('../profile-backup/profile-backup-layout')
+    const { PROFILE_BACKUP_EXCLUSIONS } = await import('../profile-backup/profile-backup')
     expect(PROFILE_BACKUP_LAYOUT.databases.map((database) => database.file)).not.toContain('directory.sqlite')
     expect(PROFILE_BACKUP_EXCLUSIONS.join(' ')).toContain('directory.sqlite')
   })

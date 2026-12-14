@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron'
-import type { DirectoryAccessLevel, DirectoryEntryKind, DirectorySearchRequest } from '../../src/directory-types'
+import type { DirectoryAccessLevel, DirectoryEntryKind, DirectorySearchRequest } from '@shared/types/directory-types'
 import type { DirectoryService } from './directory-service'
 
 // IPC for the organization directory (E41), exposed as window.aerio.directory. Every handler is

@@ -2,10 +2,10 @@ import { DatabaseSync } from 'node:sqlite'
 import type {
   ProductivityModule, ProductivityProvider, ProductivitySnapshot, ProviderProductivityData,
   SyncedCalendar, SyncedCalendarEvent, SyncedContact, SyncedContactGroup
-} from '../../src/productivity-types'
-import type { LocalModuleSnapshot } from '../../src/productivity-types'
-import type { ContactList } from '../../src/types'
-import type { ContactAssociation, ContactMergeEntry } from '../../src/contact-merge-types'
+} from '@shared/types/productivity-types'
+import type { LocalModuleSnapshot } from '@shared/types/productivity-types'
+import type { ContactList } from '@shared/types/types'
+import type { ContactAssociation, ContactMergeEntry } from '@shared/types/contact-merge-types'
 
 interface PayloadRow { payload_json: string }
 

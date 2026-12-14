@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { CalendarEvent, Contact } from '../../src/types'
-import type { SyncedCalendarEvent, SyncedContact } from '../../src/productivity-types'
-import type { ExchangeAccountStatus, ExchangeReviewStatus } from '../../src/exchange-types'
+import type { CalendarEvent, Contact } from '@shared/types/types'
+import type { SyncedCalendarEvent, SyncedContact } from '@shared/types/productivity-types'
+import type { ExchangeAccountStatus, ExchangeReviewStatus } from '@shared/types/exchange-types'
 
 // Exchange Calendar and Contacts state (exchange.sqlite): per-account status, discovered calendar
 // and contacts folders with their SyncFolderItems states, the last synchronized copy of every item

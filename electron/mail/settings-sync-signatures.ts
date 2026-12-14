@@ -1,8 +1,8 @@
-import { syncDigest } from '../settings-sync-crypto'
-import type { PortableSignatures } from '../../src/settings-sync-types'
-import type { MailDatabase } from './database'
-import { sanitizeTemplateHtml } from './template-store'
-import { isCompleteMailAddress } from '../../src/lib/mail-address'
+import { syncDigest } from '../settings-sync/settings-sync-crypto'
+import type { PortableSignatures } from '@shared/types/settings-sync-types'
+import type { MailDatabase } from './store/database'
+import { sanitizeTemplateHtml } from './compose/template-store'
+import { isCompleteMailAddress } from '@shared/mail/mail-address'
 const string = (value: unknown, max: number, required = false): value is string => typeof value === 'string' && value.length <= max && (!required || !!value.trim())
 export function validatePortableSignatures(value: unknown): PortableSignatures {
   if (!value || typeof value !== 'object') throw new Error('Invalid synchronized signatures.')

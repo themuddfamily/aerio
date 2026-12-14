@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { RocketChatAdapter, rocketChatServer } from './rocketchat'
 import type { ProviderChatSession } from './adapter'
-import type { ProviderChatRoom } from '../../../src/provider-chat-types'
+import type { ProviderChatRoom } from '@shared/types/provider-chat-types'
 const server = 'https://chat.example.test/team'
 const session = (): ProviderChatSession => ({ account: { id: 'local', provider: 'rocketchat', remoteUserId: server + '|user-1', name: 'Sam', status: 'ready', notificationPreviews: false }, secret: { server, userId: 'user-1', token: 'private-token' } })
 const room = (): ProviderChatRoom => ({ accountId: 'local', id: 'GENERAL', name: 'general', kind: 'channel', unread: 0, canSend: true, canReadReceipt: true, threaded: true, resource: { server, roomId: 'GENERAL', type: 'c', encrypted: 'false' } })

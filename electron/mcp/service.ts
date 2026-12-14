@@ -11,11 +11,11 @@ import type {
   MailPage,
   MailThreadDetail,
   PendingOperation
-} from '../../src/mail-types'
-import type { MessageWindowRequest } from '../../src/types'
-import type { McpSettings, McpToolDescriptor } from '../../src/mcp-types'
-import { parseMailSearchQuery } from '../../src/lib/mail-search-query'
-import type { MailWorkerCommand, MailWorkerResult } from '../mail-protocol'
+} from '@shared/types/mail-types'
+import type { MessageWindowRequest } from '@shared/types/types'
+import type { McpSettings, McpToolDescriptor } from '@shared/types/mcp-types'
+import { parseMailSearchQuery } from '@shared/mail/mail-search-query'
+import type { MailWorkerCommand, MailWorkerResult } from '../mail/worker/mail-protocol'
 import type { ChannelErrorCode } from './channel'
 import type { McpContent } from './protocol'
 import { MCP_ATTACHMENT_DEFAULT_BYTES, MCP_BODY_DEFAULT_CHARS, MCP_FOLDERS, MCP_TOOLS, capabilityEnabled, protocolTool, toolByName, validateToolArguments } from './tools'

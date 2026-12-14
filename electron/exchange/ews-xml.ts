@@ -1,7 +1,7 @@
-import { childElement, childElements, elementText, escapeXml, parseXml, type XmlElement } from '../productivity/dav-xml'
+import { childElement, childElements, elementText, escapeXml, parseXml, type XmlElement } from '../productivity/dav/dav-xml'
 
 // SOAP envelope building and response reading for Exchange Web Services. XML parsing reuses the
-// dependency-free, DOCTYPE-refusing reader from the CalDAV client (productivity/dav-xml.ts).
+// dependency-free, DOCTYPE-refusing reader from the CalDAV client (productivity/dav/dav-xml.ts).
 // Request bodies are assembled from escaped template strings; element order follows the EWS
 // schema (types.xsd), which Exchange validates strictly.
 

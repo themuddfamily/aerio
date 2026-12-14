@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { IpcMain } from 'electron'
-import type { MailUnifiedView, MailUnifiedViewsSnapshot } from '../../src/mail-unified-view-types'
-import { UNIFIED_MAIL_FOLDERS } from '../../src/lib/mail-unified-views'
+import type { MailUnifiedView, MailUnifiedViewsSnapshot } from '@shared/types/mail-unified-view-types'
+import { UNIFIED_MAIL_FOLDERS } from '@shared/mail/mail-unified-views'
 
 export const MAIL_UNIFIED_VIEWS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS mail_unified_views (id TEXT PRIMARY KEY, payload_json TEXT NOT NULL);

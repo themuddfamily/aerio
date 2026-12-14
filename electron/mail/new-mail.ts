@@ -1,4 +1,4 @@
-import type { ParsedMailMessage } from './database'
+import type { ParsedMailMessage } from './store/database'
 
 export function buildNewMailNotification(accountId: string, records: ParsedMailMessage[]) {
   const visible = records.filter((record) => !record.labelIds.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label)))

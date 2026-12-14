@@ -1,6 +1,6 @@
 /**
  * Standalone stdio MCP bridge for Aerio (E48), built to dist-electron/mcp/bridge.js
- * by vite.mcp-bridge.config.ts. Run it with Node 24+, or start the Aerio
+ * by config/vite.mcp-bridge.config.ts. Run it with Node 24+, or start the Aerio
  * executable with `--mcp`, which runs the same bridge.
  *
  *   AERIO_MCP_TOKEN=<token from Settings> AERIO_MCP_ENDPOINT=<endpoint> node bridge.js

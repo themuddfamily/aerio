@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatGateStatus, ChatSnapshot } from '../../src/chat-types'
+import type { ChatGateStatus, ChatSnapshot } from '@shared/types/chat-types'
 import { chatPreferencePatch, registerChatIpc } from './chat-ipc'
 import type { ChatService } from './chat-service'
 

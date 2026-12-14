@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ChatOutboxKind } from '../../src/chat-types'
+import type { ChatOutboxKind } from '@shared/types/chat-types'
 import type { ChatStore } from './chat-store'
 import type { ChatOutboxRecord } from './projection'
 

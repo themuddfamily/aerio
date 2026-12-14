@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type {
   ChatAccountPreferences, ChatAccountStatus, ChatMediaReference, ChatMembership, ChatOutboxState, ChatRecoveryState,
   ChatRoomSummary, ChatTrustState
-} from '../../src/chat-types'
+} from '@shared/types/chat-types'
 import type { ChatCacheCipher } from './cache-crypto'
 import type { ChatOutboxRecord, ChatStoredEvent } from './projection'
 
