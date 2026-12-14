@@ -146,3 +146,69 @@
   .task-meta em:nth-child(n+2) { display: none; }
 }
 
+
+/* Lazy view placeholder and error-boundary fallback (src/ui/ErrorBoundary.tsx). */
+.view-loading {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+}
+/* Stay blank for quick loads; only show progress when a view takes noticeably long. */
+.view-loading .loading-line { margin-top: 0; opacity: 0; animation: view-loading-in .2s ease-out .25s forwards; }
+@keyframes view-loading-in { to { opacity: 1; } }
+
+.error-fallback {
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  overflow: auto;
+  color: var(--text);
+}
+.error-fallback.panel { width: 100%; height: 100%; background: var(--surface); }
+.error-fallback.screen {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent-soft) 80%, var(--surface)) 0, var(--surface) 42%, var(--bg) 100%);
+}
+.error-fallback.overlay { position: fixed; z-index: 150; inset: 0; background: rgb(20 21 30 / 38%); }
+.error-fallback-card { width: min(440px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.error-fallback.overlay .error-fallback-card {
+  padding: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.error-fallback-mark {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: 21px;
+  font-weight: 720;
+}
+.error-fallback-card h2 { margin: 15px 0 6px; font-size: 17px; letter-spacing: -.02em; }
+.error-fallback-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.error-fallback-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.error-fallback-details { width: 100%; margin-top: 18px; color: var(--muted); font-size: 11.5px; text-align: left; }
+.error-fallback-details summary { width: fit-content; margin: 0 auto; cursor: pointer; }
+.error-fallback-details pre {
+  max-height: 180px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text-soft);
+  background: var(--bg);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.error-fallback-actions .button:not(.primary):not(.ghost) { border: 1px solid var(--line-strong); background: var(--surface); }

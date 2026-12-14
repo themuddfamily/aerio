@@ -25,6 +25,46 @@ interface NotesViewProps {
 const SERVER_PREFIX = 'server:'
 const SPECIAL = ['All notes', 'Pinned', 'Archive']
 
+const byNoteOrder = (a: Note, b: Note) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt)
+
+/** Splits a comma-separated tag field into trimmed tags, dropping blanks and case-insensitive repeats (the first spelling wins). */
+export function parseNoteTags(text: string): string[] {
+  const seen = new Set<string>()
+  return text.split(',').map((value) => value.trim()).filter((tag) => {
+    const key = tag.toLowerCase()
+    if (!tag || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index])
+
+// The field keeps the text exactly as typed while it is being edited, so separators and spaces survive;
+// parsed tags are saved as the user types and the text is tidied only on Enter or when focus leaves.
+function NoteTagInput({ tags, readOnly, onCommit }: { tags: string[]; readOnly: boolean; onCommit(tags: string[]): void }) {
+  const [draft, setDraft] = useState<string>()
+  const commit = (text: string) => {
+    const next = parseNoteTags(text)
+    if (!sameTags(next, tags)) onCommit(next)
+    return next
+  }
+  return <input
+    aria-label="Note tags"
+    value={draft ?? tags.join(', ')}
+    readOnly={readOnly}
+    placeholder="Add tags, separated by commas"
+    onFocus={() => setDraft((current) => current ?? tags.join(', '))}
+    onChange={(event) => { if (readOnly) return; setDraft(event.target.value); commit(event.target.value) }}
+    onBlur={() => { if (draft !== undefined && !readOnly) commit(draft); setDraft(undefined) }}
+    onKeyDown={(event) => {
+      if (event.key !== 'Enter' || readOnly || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      setDraft(commit(event.currentTarget.value).join(', '))
+    }}
+  />
+}
+
 export default function NotesView({ state, query, onChange, onToast }: NotesViewProps) {
   const { showContextMenu } = useContextMenu()
   const server = useServerNotes(onToast)
@@ -35,6 +75,8 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
   const [selectedId, setSelectedId] = useState(state.notes[0]?.id ?? '')
   const [grid, setGrid] = useState(false)
   const [tagFilter, setTagFilter] = useState<string>()
+  // The note being edited stays open even when an edit makes it stop matching the list, until the filter or selection changes.
+  const [held, setHeld] = useState<{ id: string; filterKey: string }>()
   const [transfer, setTransfer] = useState<{ note: Note; mode: 'copy' | 'move' }>()
   const [importing, setImporting] = useState(false)
   const [reviewing, setReviewing] = useState(false)
@@ -50,10 +92,13 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
     .filter((note) => inFolder(note, folder))
     .filter((note) => !tagFilter || note.tags.includes(tagFilter))
     .filter((note) => !query || `${note.title} ${note.content} ${note.tags.join(' ')} ${(note.attachments ?? []).filter((attachment) => !attachment.inline).map((attachment) => attachment.name).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt)),
+    .sort(byNoteOrder),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [folder, query, allNotes, tagFilter])
-  const selected = notes.find((note) => note.id === selectedId) ?? notes[0]
+  const filterKey = `${folder}\n${tagFilter ?? ''}\n${query}`
+  const heldNote = held && held.id === selectedId && held.filterKey === filterKey ? allNotes.find((note) => note.id === held.id) : undefined
+  const selected = notes.find((note) => note.id === selectedId) ?? heldNote ?? notes[0]
+  const listed = useMemo(() => selected && !notes.includes(selected) ? [...notes, selected].sort(byNoteOrder) : notes, [notes, selected])
   // Inline pictures are part of the rich body; only file attachments are listed.
   const files = (selected?.attachments ?? []).filter((attachment) => !attachment.inline)
   const locked = isServerNote(selected) && (selected.readOnly || selected.sync === 'review')
@@ -65,6 +110,13 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
     onChange({ ...current, notes: current.notes.map((item) => item.id === note.id ? { ...item, ...updates, updatedAt: new Date().toISOString() } : item) })
   }
   const update = (updates: Partial<Note>) => { if (selected) changeNote(selected, updates) }
+  // Edits made in the editor pin the open note, so later keystrokes cannot land in a different note.
+  const edit = (updates: Partial<Note>) => {
+    if (!selected) return
+    setSelectedId(selected.id)
+    setHeld({ id: selected.id, filterKey })
+    changeNote(selected, updates)
+  }
 
   const addLocalNotes = (added: Note[], replaced: Note[] = [], removeIds: string[] = []) => {
     if (!added.length && !replaced.length && !removeIds.length) return
@@ -216,14 +268,14 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
       </aside>
       <section className="notes-list-panel">
         <header className="panel-heading">
-          <div><h1>{tagFilter ? `#${tagFilter}` : folderTitle}</h1><p>{notes.length} notes{serverFolder ? ` · ${serverFolder.readOnly ? 'Read-only' : 'Synchronized'}${serverFolder.error ? ` · ${serverFolder.error}` : ''}` : ''}</p></div>
+          <div><h1>{tagFilter ? `#${tagFilter}` : folderTitle}</h1><p>{listed.length} notes{serverFolder ? ` · ${serverFolder.readOnly ? 'Read-only' : 'Synchronized'}${serverFolder.error ? ` · ${serverFolder.error}` : ''}` : ''}</p></div>
           <div className="segmented icon-segmented"><button aria-label="List view" className={!grid ? 'active' : ''} onClick={() => setGrid(false)}><List size={15} /></button><button aria-label="Grid view" className={grid ? 'active' : ''} onClick={() => setGrid(true)}><Grid2X2 size={15} /></button></div>
         </header>
         <div className={grid ? 'notes-grid' : 'notes-list'} onContextMenu={(event) => showContextMenu(event, [
           { label: 'New note', icon: Plus, action: () => create() },
           { label: grid ? 'Switch to list view' : 'Switch to grid view', icon: grid ? List : Grid2X2, action: () => setGrid((value) => !value) }
         ], 'Notes')}>
-          {notes.map((note) => (
+          {listed.map((note) => (
             <button key={note.id} className={`note-card ${selected?.id === note.id ? 'selected' : ''}`} style={{ '--note-color': note.color ?? 'var(--surface)' } as React.CSSProperties} onClick={() => setSelectedId(note.id)} onContextMenu={(event) => showContextMenu(event, noteMenu(note), note.title)}>
               <span className="note-card-top">{note.pinned && <Pin size={13} fill="currentColor" />}{isServerNote(note) && <Cloud size={12} aria-label={note.sync === 'synced' ? 'Synchronized' : note.sync === 'pending' ? 'Waiting to sync' : 'Needs review'} className={`note-sync-${note.sync}`} />}<time>{formatDistanceToNow(parseISO(note.updatedAt), { addSuffix: true })}</time></span>
               <strong>{note.title}</strong>
@@ -231,7 +283,7 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
               <span className="note-tags">{note.tags.slice(0, 3).map((tag) => <em key={tag}>#{tag}</em>)}</span>
             </button>
           ))}
-          {notes.length === 0 && <div className="empty-state"><Search size={28} /><h3>No notes here</h3></div>}
+          {listed.length === 0 && <div className="empty-state"><Search size={28} /><h3>No notes here</h3></div>}
         </div>
       </section>
       <section className="note-editor-panel">
@@ -240,7 +292,7 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
             <header className="note-editor-toolbar" onContextMenu={(event) => showContextMenu(event, noteMenu(selected), selected.title)}>
               {isServerNote(selected)
                 ? <span className="note-owner-label" title={ownerLabel(selected, server.snapshot)}><Cloud size={14} /> {ownerLabel(selected, server.snapshot)}</span>
-                : <select aria-label="Note folder" value={selected.folder} onChange={(event) => update({ folder: event.target.value })}>
+                : <select aria-label="Note folder" value={selected.folder} onChange={(event) => edit({ folder: event.target.value })}>
                   {Array.from(new Set(['Personal', 'Studio', 'Ideas', ...state.notes.map((note) => note.folder)])).map((item) => <option key={item}>{item}</option>)}
                 </select>}
               <span className="save-state">{saveState}</span>
@@ -250,14 +302,14 @@ export default function NotesView({ state, query, onChange, onToast }: NotesView
               <button className="icon-button" title="Attach files" disabled={locked} onClick={() => void attachFiles()}><Paperclip size={17} /></button>
               <button className={`icon-button ${selected.pinned ? 'active' : ''}`} title="Pin note" onClick={() => update({ pinned: !selected.pinned })}><Pin size={17} fill={selected.pinned ? 'currentColor' : 'none'} /></button>
               <button className="icon-button" title="Archive" onClick={() => { update({ archived: true }); setSelectedId(''); onToast('Note archived') }}><Archive size={17} /></button>
-              <button className="icon-button danger" title="Delete" disabled={isServerNote(selected) && selected.readOnly} onClick={() => removeNote(selected)}><Trash2 size={17} /></button>
+              <button className="icon-button danger" title="Delete" disabled={isServerNote(selected) && selected.readOnly} onClick={() => deleteNote(selected)}><Trash2 size={17} /></button>
             </header>
             <div className="note-paper">
-              <input className="note-title-input" aria-label="Note title" value={selected.title} readOnly={locked} onChange={(event) => update({ title: event.target.value })} />
+              <input className="note-title-input" aria-label="Note title" value={selected.title} readOnly={locked} onChange={(event) => edit({ title: event.target.value })} />
               <div className="tag-editor">
-                <Tag size={14} /><input value={selected.tags.join(', ')} readOnly={locked} onChange={(event) => update({ tags: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder="Add tags, separated by commas" />
+                <Tag size={14} /><NoteTagInput key={selected.id} tags={selected.tags} readOnly={locked} onCommit={(tags) => edit({ tags })} />
               </div>
-              <NoteRichEditor key={selected.id} note={selected} readOnly={locked} onChange={update} onToast={onToast} />
+              <NoteRichEditor key={selected.id} note={selected} readOnly={locked} onChange={edit} onToast={onToast} />
               {files.length > 0 && <section className="note-attachments" aria-label="Note attachments">
                 <header><Paperclip size={14} /><strong>Attachments</strong><span>{files.length}</span></header>
                 {files.map((attachment) => <div className="note-attachment" key={attachment.id} onContextMenu={(event) => showContextMenu(event, [

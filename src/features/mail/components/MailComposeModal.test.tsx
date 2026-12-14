@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MailAccountSummary, MailDraftRecord, MailDraftResult, MailThreadDetail } from '@shared/types/mail-types'
@@ -367,5 +367,158 @@ describe('MailComposeModal', () => {
     renderCompose({ replyTo: source })
     expect(rowInput('To')).toHaveValue('other@example.test')
     expect(rowInput('Subject')).toHaveValue('Re: Existing')
+  })
+
+  describe('unsaved edits', () => {
+    const existing: MailDraftRecord = {
+      id: 'existing', accountId: 'account', to: ['reader@example.test'], cc: [], bcc: [], subject: 'Draft', text: 'Body', attachmentPaths: [],
+      status: 'synced', updatedAt: '2026-08-08T10:00:00Z'
+    }
+
+    it('stays open when the save before closing throws, then closes after a successful retry', async () => {
+      const user = userEvent.setup(), callbacks = renderCompose({ draft: existing })
+      await user.type(rowInput('Subject'), ' changed')
+      api.mail.drafts.save.mockRejectedValueOnce(new Error("Error invoking remote method 'mail:drafts:save': Error: disk busy"))
+      await user.click(screen.getByTitle('Save draft and close'))
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('could not be saved')
+      expect(alert).toHaveTextContent('disk busy')
+      expect(callbacks.onClose).not.toHaveBeenCalled()
+      expect(callbacks.onToast).toHaveBeenCalledWith('disk busy')
+      // The composer is editable again, with the edits intact.
+      expect(screen.getByTitle('Save draft and close')).toBeEnabled()
+      expect(rowInput('Subject')).toHaveValue('Draft changed')
+      await user.type(rowInput('Subject'), '!')
+      await user.click(within(alert).getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(callbacks.onClose).toHaveBeenCalledTimes(1))
+      expect(api.mail.drafts.save).toHaveBeenLastCalledWith(expect.objectContaining({ subject: 'Draft changed!' }))
+    })
+
+    it('stays open when the provider reports a failed save and closes only on an explicit discard', async () => {
+      const user = userEvent.setup(), callbacks = renderCompose({ draft: existing })
+      await user.type(rowInput('Subject'), ' changed')
+      api.mail.drafts.save.mockResolvedValue(result('failed'))
+      await user.click(screen.getByTitle('Save draft and close'))
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Provider rejected it')
+      expect(callbacks.onClose).not.toHaveBeenCalled()
+
+      await user.click(within(alert).getByRole('button', { name: 'Keep editing' }))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(callbacks.onClose).not.toHaveBeenCalled()
+
+      await user.click(screen.getByTitle('Save draft and close'))
+      window.confirm = vi.fn(() => false)
+      await user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Close without saving' }))
+      expect(callbacks.onClose).not.toHaveBeenCalled()
+      window.confirm = vi.fn(() => true)
+      const saves = api.mail.drafts.save.mock.calls.length
+      await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Close without saving' }))
+      expect(callbacks.onClose).toHaveBeenCalledTimes(1)
+      // An explicit discard is not followed by another save when the composer unmounts.
+      cleanup()
+      expect(api.mail.drafts.save).toHaveBeenCalledTimes(saves)
+    })
+
+    it('offers to keep a conflicting draft as a copy before closing', async () => {
+      const user = userEvent.setup(), callbacks = renderCompose({ draft: existing })
+      await user.type(rowInput('Subject'), ' changed')
+      api.mail.drafts.save.mockRejectedValueOnce(new Error('This draft changed after it was opened. Your version was not overwritten; save it as a copy to keep both versions.'))
+      await user.click(screen.getByTitle('Save draft and close'))
+      const alert = await screen.findByRole('alert')
+      expect(callbacks.onClose).not.toHaveBeenCalled()
+      await user.click(within(alert).getByRole('button', { name: 'Save as copy and close' }))
+      await waitFor(() => expect(callbacks.onClose).toHaveBeenCalledTimes(1))
+      const copy = (api.mail.drafts.save.mock.calls.at(-1) as unknown as [MailDraftRecord & { expectedUpdatedAt?: string }])[0]
+      expect(copy.id).not.toBe('existing')
+      expect(copy.expectedUpdatedAt).toBeUndefined()
+      expect(copy.subject).toBe('Draft changed')
+    })
+
+    it('flushes edits that are still waiting for autosave when the composer unmounts or the window unloads', async () => {
+      renderCompose({ draft: existing })
+      fireEvent.change(rowInput('Subject'), { target: { value: 'Typed just before leaving' } })
+      expect(api.mail.drafts.save).not.toHaveBeenCalled()
+      cleanup()
+      expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+      expect(api.mail.drafts.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing', subject: 'Typed just before leaving', expectedUpdatedAt: existing.updatedAt }))
+
+      api.mail.drafts.save.mockClear()
+      renderCompose({ draft: existing })
+      fireEvent.change(rowInput('Subject'), { target: { value: 'Typed before quitting' } })
+      fireEvent(window, new Event('beforeunload'))
+      expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+      expect(api.mail.drafts.save).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Typed before quitting' }))
+      // The save is still in flight, so the later page hide and unmount do not start a second one.
+      fireEvent(window, new Event('pagehide'))
+      cleanup()
+      expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not save on unmount when nothing changed or the draft was discarded', async () => {
+      const user = userEvent.setup()
+      renderCompose({ draft: existing })
+      cleanup()
+      expect(api.mail.drafts.save).not.toHaveBeenCalled()
+
+      const callbacks = renderCompose({ draft: existing })
+      fireEvent.change(rowInput('Subject'), { target: { value: 'Unwanted' } })
+      await user.click(screen.getByRole('button', { name: /Discard/ }))
+      await waitFor(() => expect(callbacks.onClose).toHaveBeenCalled())
+      cleanup()
+      expect(api.mail.drafts.delete).toHaveBeenCalledWith('existing')
+      expect(api.mail.drafts.save).not.toHaveBeenCalled()
+    })
+
+    it('runs one save at a time and gives the trailing save the revision the previous one returned', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        let release!: (value: MailDraftResult) => void
+        api.mail.drafts.save.mockImplementationOnce(() => new Promise<MailDraftResult>((resolve) => { release = resolve }))
+        renderCompose({ draft: existing })
+        fireEvent.change(rowInput('Subject'), { target: { value: 'First' } })
+        await vi.advanceTimersByTimeAsync(1_300)
+        expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+        expect(api.mail.drafts.save).toHaveBeenLastCalledWith(expect.objectContaining({ subject: 'First', expectedUpdatedAt: existing.updatedAt }))
+
+        fireEvent.change(rowInput('Subject'), { target: { value: 'Second' } })
+        await vi.advanceTimersByTimeAsync(1_300)
+        fireEvent.change(rowInput('Subject'), { target: { value: 'Third' } })
+        await vi.advanceTimersByTimeAsync(1_300)
+        expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+
+        release({ ...result(), id: 'existing', updatedAt: '2026-08-08T10:00:05Z', remoteRevision: 'remote-2' })
+        await waitFor(() => expect(api.mail.drafts.save).toHaveBeenCalledTimes(2))
+        expect(api.mail.drafts.save).toHaveBeenLastCalledWith(expect.objectContaining({ subject: 'Third', expectedUpdatedAt: '2026-08-08T10:00:05Z', expectedRemoteRevision: 'remote-2' }))
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(api.mail.drafts.save).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('waits for an in-flight save before sending so the send carries the current revision', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        let release!: (value: MailDraftResult) => void
+        api.mail.drafts.save.mockImplementationOnce(() => new Promise<MailDraftResult>((resolve) => { release = resolve }))
+        const callbacks = renderCompose({ draft: existing })
+        fireEvent.change(rowInput('Subject'), { target: { value: 'Ready' } })
+        await vi.advanceTimersByTimeAsync(1_300)
+        expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+        fireEvent.click(screen.getByRole('button', { name: /^Send$/ }))
+        await vi.advanceTimersByTimeAsync(200)
+        expect(api.mail.drafts.send).not.toHaveBeenCalled()
+        expect(screen.getByRole('button', { name: /Queuing/ })).toBeDisabled()
+
+        release({ ...result(), id: 'existing', updatedAt: '2026-08-08T10:00:05Z' })
+        await waitFor(() => expect(api.mail.drafts.send).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Ready', expectedUpdatedAt: '2026-08-08T10:00:05Z' })))
+        await waitFor(() => expect(callbacks.onClose).toHaveBeenCalled())
+        cleanup()
+        expect(api.mail.drafts.save).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

@@ -124,6 +124,9 @@ ${signature}` : ''}${forwardedText}`
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'sending' | 'closing' | 'failed'>(draft?.status === 'failed' ? 'failed' : draft ? 'saved' : 'idle')
   const [saveError, setSaveError] = useState(draft?.error)
   const [conflict, setConflict] = useState(false)
+  // Set when "save and close" could not save: the composer stays open until the user retries or discards explicitly.
+  const [closeBlocked, setCloseBlocked] = useState(false)
+  const [shellKey, setShellKey] = useState(0)
   const [recipientField, setRecipientField] = useState<'to' | 'cc' | 'bcc'>()
   const [recipientSuggestions, setRecipientSuggestions] = useState<MailRecipientSuggestion[]>([])
   // Distribution lists typed or picked in To/Cc/Bcc expand to their member addresses.
@@ -154,6 +157,11 @@ ${signature}` : ''}${forwardedText}`
   const revision = useRef(draft?.updatedAt)
   const remoteRevision = useRef(draft?.remoteRevision)
   const stagedForwardAttachments = useRef(false)
+  // Draft saves run one at a time; edits made while one is in flight coalesce into a single trailing save.
+  const savingRef = useRef<Promise<boolean> | undefined>(undefined)
+  const trailingSave = useRef<{ value: MailDraftInput; notify: boolean; preserveRevision: boolean; promise: Promise<boolean> } | undefined>(undefined)
+  // True while sending or discarding and once the composer has finished, so no late save can resurrect or race the draft.
+  const settled = useRef(false)
 
   const input = useMemo<MailDraftInput>(() => ({
     id: draftId,
@@ -186,6 +194,8 @@ ${signature}` : ''}${forwardedText}`
   latestFingerprint.current = fingerprint
   const hasContent = Boolean(to || cc || bcc || subject || text.trim() || attachments.length || /<(?:img|table)\b/i.test(html))
   const hasChanges = fingerprint !== initialFingerprint.current
+  const latest = useRef({ input, fingerprint, hasContent, hasChanges })
+  latest.current = { input, fingerprint, hasContent, hasChanges }
 
   useEffect(() => {
     if (!recipientField || !accountId) {
@@ -214,10 +224,12 @@ ${signature}` : ''}${forwardedText}`
     }).catch((error) => onToast(error instanceof Error ? error.message : 'Forwarded attachments could not be prepared'))
   }, [draft, draftId, forward, onToast, replyMessage])
 
-  const saveNow = async (value = input, notify = false, preserveRevision = true) => {
+  const performSave = async (value: MailDraftInput, notify: boolean, preserveRevision: boolean) => {
     const valueFingerprint = JSON.stringify(value)
-    if (!value.accountId || !hasContent || valueFingerprint === lastSaved.current) return true
-    setStatus('saving')
+    if (!value.accountId || !latest.current.hasContent || valueFingerprint === lastSaved.current) return true
+    // A save that overlaps sending or closing must not re-enable those controls.
+    const settle = (next: 'saving' | 'saved' | 'failed') => setStatus((current) => current === 'sending' || current === 'closing' ? current : next)
+    settle('saving')
     try {
       const result = await window.aerio.mail.drafts.save({
         ...value,
@@ -228,7 +240,7 @@ ${signature}` : ''}${forwardedText}`
       remoteRevision.current = result.remoteRevision
       if (result.status === 'failed') {
         const message = result.error ?? 'Draft could not be saved'
-        setStatus('failed')
+        settle('failed')
         setSaveError(message)
         if (notify) onToast(message)
         return false
@@ -236,16 +248,52 @@ ${signature}` : ''}${forwardedText}`
       lastSaved.current = valueFingerprint
       setConflict(false)
       setSaveError(undefined)
-      setStatus('saved')
+      setCloseBlocked(false)
+      settle('saved')
       return true
     } catch (error) {
       const message = friendlyError(error, 'Draft could not be saved')
-      setStatus('failed')
+      settle('failed')
       setSaveError(message)
       setConflict(/draft changed after it was opened/i.test(message))
       if (notify) onToast(message)
       return false
     }
+  }
+
+  const runSave = (value: MailDraftInput, notify: boolean, preserveRevision: boolean) => {
+    const running = performSave(value, notify, preserveRevision)
+    savingRef.current = running
+    void running.then(() => { if (savingRef.current === running) savingRef.current = undefined })
+    return running
+  }
+
+  /**
+   * Saves the draft. Only one save is in flight at a time: the main process rejects a save whose
+   * expected revision is stale, so a later save must start from the revision the previous one returned.
+   */
+  const saveNow = (value = latest.current.input, notify = false, preserveRevision = true): Promise<boolean> => {
+    const running = savingRef.current
+    if (!running) return runSave(value, notify, preserveRevision)
+    const queued = trailingSave.current
+    if (queued) {
+      queued.value = value
+      queued.notify ||= notify
+      queued.preserveRevision &&= preserveRevision
+      return queued.promise
+    }
+    const entry = { value, notify, preserveRevision, promise: undefined as unknown as Promise<boolean> }
+    entry.promise = running.then(() => {
+      trailingSave.current = undefined
+      return runSave(entry.value, entry.notify, entry.preserveRevision)
+    })
+    trailingSave.current = entry
+    return entry.promise
+  }
+
+  /** Resolves once no draft save is in flight or queued. */
+  const savesSettled = async () => {
+    for (let pending = trailingSave.current?.promise ?? savingRef.current; pending; pending = trailingSave.current?.promise ?? savingRef.current) await pending
   }
 
   const saveAsCopy = async () => {
@@ -257,6 +305,7 @@ ${signature}` : ''}${forwardedText}`
       setDraftId(nextId)
       onToast('Draft saved as a separate copy')
     }
+    return saved
   }
 
   useEffect(() => {
@@ -265,15 +314,60 @@ ${signature}` : ''}${forwardedText}`
       return
     }
     if (!accountId || !hasContent || !hasChanges || fingerprint === lastSaved.current || status === 'sending' || status === 'closing') return
-    const timer = setTimeout(() => void saveNow(input), 1_200)
+    const timer = setTimeout(() => { if (!settled.current) void saveNow(input) }, 1_200)
     return () => clearTimeout(timer)
   }, [accountId, fingerprint, hasChanges, hasContent, input, status])
+
+  // The autosave timer is cancelled when the composer unmounts (module switch, window closing), so
+  // unsaved edits are flushed then. The save cannot be awaited during unmount; it is fired with the latest input.
+  const flushPendingSave = useRef(() => undefined as void)
+  flushPendingSave.current = () => {
+    const current = latest.current
+    if (settled.current || !current.input.accountId || !current.hasContent || !current.hasChanges || current.fingerprint === lastSaved.current) return
+    void saveNow(current.input)
+  }
+  useEffect(() => {
+    const flush = () => flushPendingSave.current()
+    window.addEventListener('beforeunload', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [])
+
+  const finish = () => {
+    settled.current = true
+    onClose()
+  }
 
   const closeComposer = async () => {
     if (status === 'sending' || status === 'closing') return
     setStatus('closing')
-    if (hasChanges && hasContent && fingerprint !== lastSaved.current) await saveNow(input, true)
-    onClose()
+    setCloseBlocked(false)
+    const current = latest.current
+    let saved = true
+    if (current.hasChanges && current.hasContent && current.fingerprint !== lastSaved.current) saved = await saveNow(current.input, true)
+    else await savesSettled()
+    if (saved) {
+      setStatus('saved')
+      onClose()
+      return
+    }
+    // The edits exist only in this composer now: keep it open and let the user decide.
+    setStatus('failed')
+    setCloseBlocked(true)
+    // A popped-out composer whose window has gone would be invisible; remount the shell so it returns to the main window.
+    const view = editorRef.current?.ownerDocument.defaultView
+    if (!view || view.closed) setShellKey((key) => key + 1)
+  }
+  const closeWithoutSaving = () => {
+    if (!window.confirm('Close without saving? The changes that could not be saved will be lost.')) return
+    finish()
+  }
+  const saveCopyAndClose = async () => {
+    if (await saveAsCopy()) onClose()
   }
   const chooseAttachments = async () => {
     try {
@@ -385,11 +479,15 @@ ${signature}` : ''}${forwardedText}`
 
   const discard = async () => {
     if (!window.confirm('Discard this draft? It will also be removed from the mail provider.')) return
+    // A save that lands after the delete would bring the draft back.
+    settled.current = true
     try {
+      await savesSettled()
       const result = await window.aerio.mail.drafts.delete(draftId)
       onToast(result.status === 'discard-queued' ? 'Offline — draft will be discarded after reconnecting' : 'Draft discarded')
-      onClose()
+      finish()
     } catch (error) {
+      settled.current = false
       onToast(error instanceof Error ? error.message : 'Draft could not be discarded')
     }
   }
@@ -420,7 +518,11 @@ ${signature}` : ''}${forwardedText}`
     }
     if (!(await confirmCloudLinks(accountId, editorRef.current))) return
     setStatus('sending')
+    setCloseBlocked(false)
+    settled.current = true
     try {
+      // An in-flight save moves the draft revision; sending before it returns would use a stale one.
+      await savesSettled()
       const result = deliveryAt
         ? await window.aerio.mail.drafts.schedule({ ...input, expectedUpdatedAt: revision.current, expectedRemoteRevision: remoteRevision.current }, deliveryAt.toISOString())
         : await window.aerio.mail.drafts.send({ ...input, expectedUpdatedAt: revision.current, expectedRemoteRevision: remoteRevision.current })
@@ -428,16 +530,18 @@ ${signature}` : ''}${forwardedText}`
       if (result.status === 'scheduled') {
         onToast(`Message scheduled for ${deliveryAt!.toLocaleString()}`)
         onSent(result)
-        onClose()
+        finish()
       } else if (result.status === 'send-pending') {
         onToast('Message ready to send — use Undo if you need it back')
         onSent(result)
-        onClose()
+        finish()
       } else {
+        settled.current = false
         setStatus('failed')
         onToast(result.error ?? 'Message could not be sent')
       }
     } catch (error) {
+      settled.current = false
       setStatus('failed')
       onToast(friendlyError(error, 'Message could not be sent'))
     }
@@ -457,6 +561,7 @@ ${signature}` : ''}${forwardedText}`
 
   return (
     <ModalShell
+      key={shellKey}
       title={composeTitle}
       subtitle={statusText}
       className="mail-compose"
@@ -466,6 +571,13 @@ ${signature}` : ''}${forwardedText}`
       onClose={() => void closeComposer()}
     >
         <div className="compose" onKeyDown={composeKeyDown}>
+          {closeBlocked && <div className="compose-close-blocked" role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 0' }}>
+            <span style={{ flex: '1 1 240px' }}><strong>This message was not closed because your changes could not be saved.</strong> {saveError ?? 'Draft could not be saved'}</span>
+            <button className="button ghost small" onClick={() => void closeComposer()}>Try again</button>
+            {conflict && <button className="button ghost small" onClick={() => void saveCopyAndClose()}>Save as copy and close</button>}
+            <button className="button ghost small" onClick={() => setCloseBlocked(false)}>Keep editing</button>
+            <button className="button ghost small danger-subtle" onClick={closeWithoutSaving}>Close without saving</button>
+          </div>}
           <div className="compose-row"><label>From</label><select value={identityId} disabled={senderOptions.length < 2} onChange={(event) => {
             const option = senderOptions.find((item) => item.id === event.target.value)
             if (!option) return
