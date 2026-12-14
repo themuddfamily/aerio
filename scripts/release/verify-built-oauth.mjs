@@ -12,7 +12,7 @@ if (!clientSecret) {
   process.exit(1)
 }
 
-const mainBundle = await readFile(new URL('../dist-electron/main/main.js', import.meta.url), 'utf8')
+const mainBundle = await readFile(new URL('../../dist-electron/main/main.js', import.meta.url), 'utf8')
 const missing = []
 if (!mainBundle.includes(clientId)) missing.push('Google client ID')
 if (!mainBundle.includes(clientSecret)) missing.push('Google client secret')
